@@ -99,6 +99,7 @@ class Classify(unittest.TestCase):
             "203.0.113.0/28": ("range", "203.0.113.0/28"),
             "https://github.com/Example-Org/Example-App.git": ("repo", "github.com/example-org/example-app"),
             "git@github.com:Example-Org/example-app.git": ("repo", "github.com/example-org/example-app"),
+            "ssh://git@github.com/Example-Org/example-app.git": ("repo", "github.com/example-org/example-app"),
             "github.com": ("domain", "github.com"),
             "AWS:111122223333": ("cloud", "aws:111122223333"),
             "env:Staging": ("environment", "staging"),
@@ -162,7 +163,7 @@ class Hardening(unittest.TestCase):
 
     def test_targets_that_are_not_one_plain_host_are_refused(self):
         for target in ("http://evil.test\\@example.com", "https://user:pw@example.com/", "https://evil.test@example.com",
-                       "example.com evil.test", "exa\tmple.com"):
+                       "example.com evil.test", "exa\tmple.com", "http://[::1", "http://example.com\uff0fevil"):
             kind, _ = sc.classify(target)
             self.assertEqual(kind, "invalid", target)
             allowed, message = sc.check(self.scope, target, "tls-check", INSIDE)
@@ -204,13 +205,22 @@ class Cli(unittest.TestCase):
             self.assertNotEqual(run(SCOPE_CHECK, path, "--target", "example.com", "--test", "tls-check", "--now", "x")[0], 0)
 
     def test_the_clock_decides_the_window(self):
-        # The example's window is a fixed day in the past or future, so the real clock is outside it.
-        example = sc.load_scope(RAW)
-        if example["start"] <= datetime.now(timezone.utc) <= example["end"]:
-            self.skipTest("the real clock is inside the example window")
-        code, out, _ = run(SCOPE_CHECK, EXAMPLE, "--target", "example.com", "--test", "tls-check")
+        raw = copy.deepcopy(RAW)
+        now = datetime.now(timezone.utc)
+        raw["window"] = {"start": (now - timedelta(hours=3)).isoformat(), "end": (now - timedelta(hours=1)).isoformat()}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCOPE_CHECK, write_scope(tmp, raw), "--target", "example.com", "--test", "tls-check")
         self.assertEqual(code, 1)
         self.assertIn("outside the window", out)
+
+    def test_malformed_targets_exit_1_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_scope(tmp, open_now())
+            for target in ("http://[::1", "http://example.com\uff0fevil"):
+                code, out, err = run(SCOPE_CHECK, path, "--target", target, "--test", "tls-check")
+                self.assertEqual(code, 1, target)
+                self.assertIn("one plain host", out)
+                self.assertNotIn("Traceback", err)
 
     def test_encodings(self):
         with tempfile.TemporaryDirectory() as tmp:

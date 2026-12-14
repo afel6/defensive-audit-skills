@@ -39,11 +39,13 @@ class Match(unittest.TestCase):
             with self.assertRaises(ValueError):
                 km.load_kev(path)
 
-    def test_age(self):
-        now = datetime(2099, 1, 20, tzinfo=timezone.utc)
-        self.assertEqual(km.age_days("2099-01-10T12:00:00.000Z", now), 10)
-        self.assertIsNone(km.age_days(None, now))
-        self.assertIsNone(km.age_days("2099-01-21", now))
+    def test_freshness_boundaries(self):
+        now = datetime(2099, 1, 20, 23, 59, tzinfo=timezone.utc)
+        self.assertEqual(km.freshness("2099-01-10T12:00:00.000Z", now), (10, True))
+        self.assertEqual(km.freshness("2099-01-13", now), (7, False))
+        self.assertEqual(km.freshness("2099-01-12", now), (8, True))
+        self.assertEqual(km.freshness("2099-01-21", now), (-1, True))
+        self.assertEqual(km.freshness(None, now), (None, True))
 
 
 def feed_released(folder, days_ago):
@@ -61,17 +63,21 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code, out, _ = run(KEV_MATCH, "--kev", feed_released(tmp, 2), "CVE-2099-0002", "CVE-2099-0404")
         self.assertEqual(code, 0)
-        self.assertIn("(2 days ago)", out)
+        self.assertRegex(out, r"\((1|2|3) days ago\)")
         self.assertNotIn("STALE", out)
         self.assertIn("CVE-2099-0002 | IN KEV | ExampleVendor Gadget", out)
         self.assertIn("CVE-2099-0404 | not in KEV", out)
 
-    def test_stale_boundary_and_future_dates(self):
+    def test_stale_and_future_catalogs_are_flagged(self):
+        # Far from the 7-day boundary, so the test and the script reading the clock a moment apart cannot disagree.
         with tempfile.TemporaryDirectory() as tmp:
-            for days_ago, stale in ((7, False), (8, True), (-3, True)):
+            for days_ago, stale in ((2, False), (30, True), (-30, True)):
                 code, out, _ = run(KEV_MATCH, "--kev", feed_released(tmp, days_ago), "CVE-2099-0001", "--json")
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(out)["stale"], stale, days_ago)
+            code, out, _ = run(KEV_MATCH, "--kev", feed_released(tmp, -30), "CVE-2099-0001")
+            self.assertIn("days in the future", out)
+            self.assertIn("STALE: the catalog is dated in the future", out)
 
     def test_json_and_file_input(self):
         with tempfile.TemporaryDirectory() as tmp:

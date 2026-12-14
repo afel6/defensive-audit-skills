@@ -9,6 +9,7 @@ Exit codes:
 Standard library only. It reads one local file and never touches the network.
 """
 import argparse
+import io
 import ipaddress
 import json
 import sys
@@ -155,14 +156,17 @@ def classify(target):
         return "cloud", lowered
     if lowered.startswith("env:"):
         return "environment", lowered[4:]
-    if lowered.startswith("git@"):
+    if lowered.startswith(("git@", "ssh://git@")):
         return "repo", normalise_repo(lowered)
     if _is_ip(text):
         return ("range", text) if "/" in text else ("ip", str(ipaddress.ip_address(text)))
-    parts = urlsplit(text if "://" in text else "//" + text)
+    try:
+        parts = urlsplit(text if "://" in text else "//" + text)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:  # for example "http://[::1" or characters that change under NFKC normalisation
+        return "invalid", text
     if "@" in parts.netloc:
         return "invalid", text
-    host = (parts.hostname or "").rstrip(".")
     path = parts.path.strip("/")
     if host in REPO_HOSTS and "/" in path:
         return "repo", normalise_repo(f"{host}/{path}")
@@ -212,6 +216,10 @@ def check(scope, target, test, now):
 
 
 def main(argv=None):
+    # Targets and host names can hold characters the console cannot encode (cp1252 on Windows); escape them, never crash.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Check a target and a test type against a written engagement scope.")
     parser.add_argument("scope", help="path to scope.json")
     parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>")

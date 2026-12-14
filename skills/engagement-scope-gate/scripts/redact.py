@@ -35,11 +35,11 @@ PATTERNS = (
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)")),
     ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)")),
-    ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,512})\"")),
-    ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,512})'")),
-    ("assigned-secret", re.compile(KEY + r"(?P<v>[^\s\"',;]{6,512})")),
+    ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,})\"")),
+    ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,})'")),
+    ("assigned-secret", re.compile(KEY + r"(?P<v>[^\s\"',;]{6,})")),
     # The local part of an address is personal data; the domain stays for triage. A git@host: SSH remote is not an address.
-    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]{1,64})@"
+    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
                          r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)")),
 )
 # UTF-32 marks first: the UTF-32 little-endian mark begins with the UTF-16 one.
