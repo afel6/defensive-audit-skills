@@ -1,0 +1,35 @@
+{
+  "engagement_id": "EXAMPLE-2026-001",
+  "authorisation": {
+    "granted_by": "Asset owner name, role",
+    "document": "Signed authorisation letter, reference AUTH-2026-001",
+    "signed_on": "2026-12-14",
+    "asset_owner_confirmed": true
+  },
+  "window": {
+    "start": "2026-12-15T09:00:00Z",
+    "end": "2026-12-15T17:00:00Z"
+  },
+  "assets": {
+    "domains": ["example.com", "*.staging.example.com"],
+    "ips": ["203.0.113.0/28"],
+    "repos": ["github.com/example-org/example-app"],
+    "cloud_accounts": ["aws:111122223333"],
+    "environments": ["staging"]
+  },
+  "exclusions": ["payments.staging.example.com", "203.0.113.5"],
+  "allowed_tests": [
+    "config-review",
+    "code-review",
+    "dependency-review",
+    "secret-scan",
+    "iam-review",
+    "header-check",
+    "tls-check",
+    "dns-check",
+    "surface-inventory",
+    "safe-validation",
+    "retest"
+  ],
+  "rate_limit_per_second": 1
+}

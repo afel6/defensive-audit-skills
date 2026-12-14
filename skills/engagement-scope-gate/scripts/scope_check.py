@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Check one target and one test type against a written engagement scope (scope.json).
+
+Exit codes:
+  0  in scope: the test may run, at no more than the scope's rate limit
+  1  out of scope, outside the time window, or a test type the scope does not allow: stop
+  2  the scope file or the arguments are invalid: stop and fix the scope with its owner
+
+Standard library only. It reads one local file and never touches the network.
+"""
+import argparse
+import ipaddress
+import json
+import sys
+from datetime import date, datetime, timezone
+from urllib.parse import urlsplit
+
+PASSIVE = frozenset({
+    "config-review", "code-review", "dependency-review", "secret-scan", "iam-review",
+    "header-check", "tls-check", "dns-check", "surface-inventory", "log-review",
+})
+ACTIVE = frozenset({"safe-validation", "retest"})
+# Never allowed, whatever a scope file says: a scope listing one of these is invalid.
+FORBIDDEN = frozenset({
+    "denial-of-service", "dos", "stress-test", "brute-force", "password-spray", "credential-stuffing",
+    "credential-use", "exfiltration", "persistence", "lateral-movement", "malware", "destructive",
+    "social-engineering",
+})
+KINDS = {"domain": "domains", "ip": "ips", "repo": "repos", "cloud": "cloud_accounts", "environment": "environments"}
+REPO_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
+CLOUD_PREFIXES = ("aws:", "gcp:", "azure:")
+MAX_RATE = 10
+
+
+class ScopeError(ValueError):
+    """The scope file is unusable as written."""
+
+
+def _text(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ScopeError(f"{field} must be a non-empty string")
+    return value.strip()
+
+
+def _time(value, field):
+    try:
+        moment = datetime.fromisoformat(_text(value, field).replace("Z", "+00:00"))
+    except ValueError as err:
+        raise ScopeError(f"{field} is not an ISO 8601 time: {value!r}") from err
+    if moment.tzinfo is None:
+        raise ScopeError(f"{field} needs a time zone, for example 2026-12-15T09:00:00Z")
+    return moment
+
+
+def _strings(value, field):
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise ScopeError(f"{field} must be a list of non-empty strings")
+    return [item.strip() for item in value]
+
+
+def _is_ip(text):
+    try:
+        ipaddress.ip_network(text, strict=False)
+        return True
+    except ValueError:
+        return False
+
+
+def load_scope(raw):
+    """Validate a parsed scope.json and return a normalised copy. Raises ScopeError."""
+    if not isinstance(raw, dict):
+        raise ScopeError("the scope must be a JSON object")
+    engagement_id = _text(raw.get("engagement_id"), "engagement_id")
+    auth = raw.get("authorisation")
+    if not isinstance(auth, dict):
+        raise ScopeError("authorisation is missing: written permission from the asset owner comes first")
+    granted_by = _text(auth.get("granted_by"), "authorisation.granted_by")
+    document = _text(auth.get("document"), "authorisation.document")
+    try:
+        date.fromisoformat(_text(auth.get("signed_on"), "authorisation.signed_on"))
+    except ValueError as err:
+        raise ScopeError("authorisation.signed_on must be a date, for example 2026-12-14") from err
+    if auth.get("asset_owner_confirmed") is not True:
+        raise ScopeError("authorisation.asset_owner_confirmed must be true: the signer owns or controls every listed asset")
+    window = raw.get("window")
+    if not isinstance(window, dict):
+        raise ScopeError("window is missing: the test period needs a start and an end")
+    start, end = _time(window.get("start"), "window.start"), _time(window.get("end"), "window.end")
+    if start >= end:
+        raise ScopeError("window.start must be before window.end")
+    assets_raw = raw.get("assets")
+    if not isinstance(assets_raw, dict):
+        raise ScopeError("assets is missing")
+    unknown_kinds = sorted(set(assets_raw) - set(KINDS.values()))
+    if unknown_kinds:
+        raise ScopeError(f"unknown asset kinds: {', '.join(unknown_kinds)} (known: {', '.join(KINDS.values())})")
+    assets = {kind: _strings(assets_raw.get(kind), f"assets.{kind}") for kind in KINDS.values()}
+    if not any(assets.values()):
+        raise ScopeError("assets lists nothing: name every domain, IP range, repo, cloud account or environment in scope")
+    bad_ips = [entry for entry in assets["ips"] if not _is_ip(entry)]
+    if bad_ips:
+        raise ScopeError(f"not an IP address or range: {', '.join(bad_ips)}")
+    tests = [t.lower() for t in _strings(raw.get("allowed_tests"), "allowed_tests")]
+    if not tests:
+        raise ScopeError("allowed_tests is empty: list each test type the owner agreed to")
+    banned = sorted(set(tests) & FORBIDDEN)
+    if banned:
+        raise ScopeError(f"never allowed, whatever the scope says: {', '.join(banned)}")
+    unknown = sorted(set(tests) - PASSIVE - ACTIVE)
+    if unknown:
+        raise ScopeError(f"unknown test types: {', '.join(unknown)}")
+    rate = raw.get("rate_limit_per_second")
+    if set(tests) & ACTIVE:
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 < rate <= MAX_RATE:
+            raise ScopeError(f"active tests need rate_limit_per_second above 0 and at most {MAX_RATE}")
+    return {
+        "engagement_id": engagement_id,
+        "granted_by": granted_by,
+        "document": document,
+        "start": start,
+        "end": end,
+        "assets": assets,
+        "exclusions": _strings(raw.get("exclusions"), "exclusions"),
+        "tests": frozenset(tests),
+        "rate": rate,
+    }
+
+
+def normalise_repo(text):
+    lowered = text.strip().lower()
+    for prefix in ("https://", "http://", "ssh://", "git@"):
+        if lowered.startswith(prefix):
+            lowered = lowered[len(prefix):]
+    head, _, rest = lowered.partition("/")
+    if ":" in head and head.split(":")[0] in REPO_HOSTS:  # git@github.com:owner/name
+        host, _, first = head.partition(":")
+        lowered = f"{host}/{first}/{rest}" if rest else f"{host}/{first}"
+    lowered = lowered.rstrip("/")
+    return lowered[:-4] if lowered.endswith(".git") else lowered
+
+
+def classify(target):
+    """Return (kind, normalised target) for a target string. Kind 'range' means a whole IP range was given."""
+    text = target.strip()
+    lowered = text.lower()
+    if lowered.startswith(CLOUD_PREFIXES):
+        return "cloud", lowered
+    if lowered.startswith("env:"):
+        return "environment", lowered[4:]
+    if lowered.startswith("git@"):
+        return "repo", normalise_repo(lowered)
+    if _is_ip(text):
+        return ("range", text) if "/" in text else ("ip", str(ipaddress.ip_address(text)))
+    parts = urlsplit(text if "://" in text else "//" + text)
+    host = (parts.hostname or "").rstrip(".")
+    path = parts.path.strip("/")
+    if host in REPO_HOSTS and "/" in path:
+        return "repo", normalise_repo(f"{host}/{path}")
+    if host and _is_ip(host):
+        return "ip", str(ipaddress.ip_address(host))
+    return "domain", host
+
+
+def _matches(kind, value, entry):
+    if kind == "domain":
+        entry = entry.lower().rstrip(".")
+        return value.endswith(entry[1:]) if entry.startswith("*.") else value == entry
+    if kind == "ip":
+        return _is_ip(entry) and ipaddress.ip_address(value) in ipaddress.ip_network(entry, strict=False)
+    if kind == "repo":
+        return value == normalise_repo(entry)
+    return value == entry.strip().lower()
+
+
+def check(scope, target, test, now):
+    """Return (allowed, message) for one target and one test type at time `now`."""
+    test = test.strip().lower()
+    if test in FORBIDDEN:
+        return False, f"OUT OF SCOPE: {test} is never allowed. Stop."
+    if test not in scope["tests"]:
+        return False, f"OUT OF SCOPE: {test} is not in allowed_tests of {scope['engagement_id']}. Stop."
+    if not scope["start"] <= now <= scope["end"]:
+        return False, (f"OUT OF SCOPE: now ({now.isoformat()}) is outside the window "
+                       f"{scope['start'].isoformat()} to {scope['end'].isoformat()}. Stop.")
+    kind, value = classify(target)
+    if kind == "range":
+        return False, f"OUT OF SCOPE: {value} is a range; check one address at a time. Stop."
+    if not value:
+        return False, f"OUT OF SCOPE: cannot read a target from {target!r}. Stop."
+    if any(_matches(kind, value, entry) for entry in scope["exclusions"]):
+        return False, f"OUT OF SCOPE: {value} is excluded in {scope['engagement_id']}. Stop."
+    if not any(_matches(kind, value, entry) for entry in scope["assets"][KINDS[kind]]):
+        return False, f"OUT OF SCOPE: {value} ({kind}) is not listed in assets.{KINDS[kind]}. Stop."
+    mode = "active, non-destructive" if test in ACTIVE else "passive, read-only"
+    rate = f", at most {scope['rate']} requests/second" if test in ACTIVE else ""
+    return True, f"IN SCOPE: {value} ({kind}) for {test} ({mode}{rate}) in {scope['engagement_id']}."
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Check a target and a test type against a written engagement scope.")
+    parser.add_argument("scope", help="path to scope.json")
+    parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>")
+    parser.add_argument("--test", help="test type, for example tls-check or safe-validation")
+    parser.add_argument("--validate", action="store_true", help="only check that the scope file is complete")
+    parser.add_argument("--now", help="ISO 8601 time to check against (default: the current time)")
+    args = parser.parse_args(argv)
+    try:
+        with open(args.scope, encoding="utf-8") as handle:
+            scope = load_scope(json.load(handle))
+        now = _time(args.now, "--now") if args.now else datetime.now(timezone.utc)
+    except (OSError, json.JSONDecodeError) as err:
+        print(f"INVALID SCOPE: cannot read {args.scope}: {err}")
+        return 2
+    except ScopeError as err:
+        print(f"INVALID SCOPE: {err}")
+        return 2
+    if args.validate:
+        print(f"VALID SCOPE: {scope['engagement_id']}, authorised by {scope['granted_by']} ({scope['document']}), "
+              f"{scope['start'].isoformat()} to {scope['end'].isoformat()}, tests: {', '.join(sorted(scope['tests']))}")
+        return 0
+    if not args.target or not args.test:
+        print("INVALID ARGUMENTS: give --target and --test, or --validate")
+        return 2
+    allowed, message = check(scope, args.target, args.test, now)
+    print(message)
+    return 0 if allowed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

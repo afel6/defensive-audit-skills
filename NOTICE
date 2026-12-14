@@ -1,0 +1,24 @@
+defensive-audit-skills
+Copyright 2026 Raouf (afel6)
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product contains no third-party code, data, rules or standards text. Its skills link to the sources listed in
+SOURCES.md and cite identifiers from them; each source stays under its own terms. Attributions:
+
+- MITRE ATT&CK: the skills cite ATT&CK technique IDs and link to attack.mitre.org; no ATT&CK content is reproduced.
+  ATT&CK is (c) The MITRE Corporation and is used under MITRE's terms of use. MITRE ATT&CK and ATT&CK are
+  registered trademarks of The MITRE Corporation.
+- NIST SP 800-61 Rev. 3, "Incident Response Recommendations and Considerations for Cybersecurity Risk Management"
+  (NIST, April 2025, doi:10.6028/NIST.SP.800-61r3): a U.S. Government work; the incident-containment skill follows
+  its phase structure.
+- CISA Known Exploited Vulnerabilities catalog: published by the Cybersecurity and Infrastructure Security Agency
+  under CC0 1.0. The repository's test fixture is synthetic and contains no CISA data.
+- EPSS (Exploit Prediction Scoring System) is published by FIRST at https://www.first.org/epss/. FIRST asks for
+  attribution when EPSS data is used; the dependency-vulnerability-triage skill asks reports to credit FIRST.
+- OWASP Application Security Verification Standard 5.0.0 (CC BY-SA 4.0): cited by requirement ID only; no
+  requirement text is reproduced.
+- Sigma specification (public domain): the example rule in sigma-detection-authoring is original.
+
+Tools named in the skills (gitleaks, osv-scanner, syft, trivy, checkov, testssl.sh, sigma-cli) are installed and run
+by the user. None is distributed with this product. Their licences are listed in SOURCES.md.
