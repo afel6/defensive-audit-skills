@@ -2,37 +2,58 @@
 """Redact secrets and personal data from audit evidence before it goes into a report, ticket or chat.
 
 Usage:
-  python redact.py [FILE]          print a redacted copy of FILE (or stdin) to stdout; counts go to stderr
+  python redact.py [FILE]          print a redacted copy of FILE (or stdin) to stdout as UTF-8; counts go to stderr
   python redact.py --check [FILE]  print only the counts; exit 1 if anything would be redacted, else 0
 
 Each match becomes [REDACTED:<kind>:<fp>], where <fp> is the first 8 hex digits of the value's SHA-256: two findings
-can be tied to the same secret without showing it. Email addresses keep their domain. Standard library only; no network.
+can be tied to the same secret without showing it. Email addresses keep their domain. Text inside an existing
+[REDACTED:...] tag is never redacted again, so a redacted report passes --check. Input with a UTF-8, UTF-16 or UTF-32
+byte-order mark is decoded by it; anything else is read as UTF-8. Standard library only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret or personal data.
 """
 import argparse
+import codecs
 import hashlib
 import re
 import sys
 from collections import Counter
 
-FRESH = r"(?!\[REDACTED:)"
+TAG = re.compile(r"(\[REDACTED:[a-z0-9-]+:[0-9a-f]{8}\])")
+# A key name such as DB_PASSWORD or aws_secret_access_key: one name token of at most 80 characters that holds a key
+# word. It may start only where a token starts, and the lookahead is bounded, so the scan stays linear on long input.
+KEY = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token"
+       r"|auth[_-]?token))[A-Za-z0-9_-]{1,80}[\"']?\s*[:=]\s*")
 PATTERNS = (
-    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.S)),
+    # A block cut off before its END line is redacted to the end of the text: over-redacting is the safe failure.
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+                               r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)),
     ("aws-access-key-id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b")),
     ("slack-token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
     ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
     ("stripe-live-key", re.compile(r"\b[rs]k_live_[0-9A-Za-z]{16,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
-    ("url-credentials", re.compile(r"(?<=://)(?P<v>" + FRESH + r"[^/\s:@\[]+:[^/\s@]+)(?=@)")),
-    ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>" + FRESH + r"[A-Za-z0-9._~+/-]{16,}=*)")),
-    ("assigned-secret", re.compile(
-        # The key name may carry a prefix or suffix: DB_PASSWORD, aws_secret_access_key, apiKeyProd.
-        r"(?i)(?<![A-Za-z0-9])[A-Za-z0-9_-]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)"
-        r"[A-Za-z0-9_-]*[\"']?\s*[:=]\s*[\"']?(?P<v>" + FRESH + r"[^\s\"',;]{6,})")),
+    ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)")),
+    ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)")),
+    ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,512})\"")),
+    ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,512})'")),
+    ("assigned-secret", re.compile(KEY + r"(?P<v>[^\s\"',;]{6,512})")),
     # The local part of an address is personal data; the domain stays for triage. A git@host: SSH remote is not an address.
-    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)")),
+    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]{1,64})@"
+                         r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)")),
 )
+# UTF-32 marks first: the UTF-32 little-endian mark begins with the UTF-16 one.
+BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"), (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def decode(data):
+    for bom, encoding in BOMS:
+        if data.startswith(bom):
+            return data.decode(encoding, errors="replace")
+    return data.decode("utf-8", errors="replace")
 
 
 def _tag(kind, value):
@@ -40,7 +61,7 @@ def _tag(kind, value):
 
 
 def redact(text):
-    """Return (redacted text, Counter of kinds redacted)."""
+    """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone."""
     counts = Counter()
 
     def replacer(kind):
@@ -54,7 +75,8 @@ def redact(text):
         return replace
 
     for kind, pattern in PATTERNS:
-        text = pattern.sub(replacer(kind), text)
+        parts = TAG.split(text)  # odd indexes are tags
+        text = "".join(part if i % 2 else pattern.sub(replacer(kind), part) for i, part in enumerate(parts))
     return text, counts
 
 
@@ -72,7 +94,7 @@ def main(argv=None):
     except OSError as err:
         print(f"cannot read {args.file}: {err}", file=sys.stderr)
         return 2
-    text, counts = redact(data.decode("utf-8", errors="replace"))
+    text, counts = redact(decode(data))
     summary = ", ".join(f"{kind} {n}" for kind, n in sorted(counts.items())) or "nothing"
     print(f"redacted: {summary}", file=sys.stderr)
     if args.check:

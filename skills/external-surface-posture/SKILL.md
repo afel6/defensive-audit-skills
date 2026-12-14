@@ -32,7 +32,7 @@ license: Apache-2.0
    - `X-Content-Type-Options: nosniff` and a `Referrer-Policy`.
    - Session cookies marked `Secure`, `HttpOnly` and `SameSite`.
    - No version banners in `Server` or `X-Powered-By`.
-3. **TLS (`tls-check`).** One handshake: `openssl s_client -connect <host>:443 -servername <host> </dev/null`. Check the chain, the hostname match, expiry (flag under 30 days), key size, and that TLS 1.0 and 1.1 handshakes fail. testssl.sh gives a fuller view, but it opens many connections. Run it on one host at a time, and only when `tls-check` is in scope and the owner accepts the load. It is a user-installed tool, never bundled here.
+3. **TLS (`tls-check`).** One handshake: `openssl s_client -connect <host>:443 -servername <host> </dev/null`. Check the chain, the hostname match, expiry (flag under 30 days), key size, and that TLS 1.0 and 1.1 handshakes fail (`-tls1_1` on the same command). Keep it to a few single handshakes. Full TLS scanners send vulnerability probes and many connections, so they are not passive and are not part of this skill.
 4. **DNS (`dns-check`).**
    - SPF: one `v=spf1` TXT record, ending in `-all` or `~all`, within the 10-lookup limit.
    - DMARC: a `_dmarc.<domain>` TXT record. `p=quarantine` or `p=reject` enforces; `p=none` only monitors.

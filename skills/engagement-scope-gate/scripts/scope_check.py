@@ -142,9 +142,15 @@ def normalise_repo(text):
 
 
 def classify(target):
-    """Return (kind, normalised target) for a target string. Kind 'range' means a whole IP range was given."""
+    """Return (kind, normalised target) for a target string.
+
+    Kind 'range' means a whole IP range was given; kind 'invalid' means the target is not one plain host, for example
+    a URL with credentials or a backslash in it, which browsers and URL parsers read as different hosts.
+    """
     text = target.strip()
     lowered = text.lower()
+    if "\\" in text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return "invalid", text
     if lowered.startswith(CLOUD_PREFIXES):
         return "cloud", lowered
     if lowered.startswith("env:"):
@@ -154,6 +160,8 @@ def classify(target):
     if _is_ip(text):
         return ("range", text) if "/" in text else ("ip", str(ipaddress.ip_address(text)))
     parts = urlsplit(text if "://" in text else "//" + text)
+    if "@" in parts.netloc:
+        return "invalid", text
     host = (parts.hostname or "").rstrip(".")
     path = parts.path.strip("/")
     if host in REPO_HOSTS and "/" in path:
@@ -163,10 +171,14 @@ def classify(target):
     return "domain", host
 
 
-def _matches(kind, value, entry):
+def _matches(kind, value, entry, exclusion=False):
+    """An asset entry matches its exact name (or, with *., every name under it); an excluded domain also excludes
+    every name under it, so excluding payments.example.com keeps api.payments.example.com out too."""
     if kind == "domain":
         entry = entry.lower().rstrip(".")
-        return value.endswith(entry[1:]) if entry.startswith("*.") else value == entry
+        if entry.startswith("*."):
+            return value.endswith(entry[1:])
+        return value == entry or (exclusion and value.endswith("." + entry))
     if kind == "ip":
         return _is_ip(entry) and ipaddress.ip_address(value) in ipaddress.ip_network(entry, strict=False)
     if kind == "repo":
@@ -187,9 +199,10 @@ def check(scope, target, test, now):
     kind, value = classify(target)
     if kind == "range":
         return False, f"OUT OF SCOPE: {value} is a range; check one address at a time. Stop."
-    if not value:
-        return False, f"OUT OF SCOPE: cannot read a target from {target!r}. Stop."
-    if any(_matches(kind, value, entry) for entry in scope["exclusions"]):
+    if kind == "invalid" or not value:
+        return False, (f"OUT OF SCOPE: cannot read one plain host from {target!r} (no credentials, backslashes or "
+                       f"spaces). Stop.")
+    if any(_matches(kind, value, entry, exclusion=True) for entry in scope["exclusions"]):
         return False, f"OUT OF SCOPE: {value} is excluded in {scope['engagement_id']}. Stop."
     if not any(_matches(kind, value, entry) for entry in scope["assets"][KINDS[kind]]):
         return False, f"OUT OF SCOPE: {value} ({kind}) is not listed in assets.{KINDS[kind]}. Stop."
@@ -204,12 +217,13 @@ def main(argv=None):
     parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>")
     parser.add_argument("--test", help="test type, for example tls-check or safe-validation")
     parser.add_argument("--validate", action="store_true", help="only check that the scope file is complete")
-    parser.add_argument("--now", help="ISO 8601 time to check against (default: the current time)")
     args = parser.parse_args(argv)
     try:
-        with open(args.scope, encoding="utf-8") as handle:
+        with open(args.scope, encoding="utf-8-sig") as handle:
             scope = load_scope(json.load(handle))
-        now = _time(args.now, "--now") if args.now else datetime.now(timezone.utc)
+    except UnicodeDecodeError:
+        print(f"INVALID SCOPE: {args.scope} is not UTF-8 text; save it as UTF-8")
+        return 2
     except (OSError, json.JSONDecodeError) as err:
         print(f"INVALID SCOPE: cannot read {args.scope}: {err}")
         return 2
@@ -223,7 +237,7 @@ def main(argv=None):
     if not args.target or not args.test:
         print("INVALID ARGUMENTS: give --target and --test, or --validate")
         return 2
-    allowed, message = check(scope, args.target, args.test, now)
+    allowed, message = check(scope, args.target, args.test, datetime.now(timezone.utc))
     print(message)
     return 0 if allowed else 1
 

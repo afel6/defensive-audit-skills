@@ -20,5 +20,5 @@ SOURCES.md and cite identifiers from them; each source stays under its own terms
   requirement text is reproduced.
 - Sigma specification (public domain): the example rule in sigma-detection-authoring is original.
 
-Tools named in the skills (gitleaks, osv-scanner, syft, trivy, checkov, testssl.sh, sigma-cli) are installed and run
+Tools named in the skills (gitleaks, osv-scanner, syft, trivy, checkov, sigma-cli) are installed and run
 by the user. None is distributed with this product. Their licences are listed in SOURCES.md.

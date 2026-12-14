@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -63,12 +64,45 @@ class Redact(unittest.TestCase):
         _, counts = rd.redact("Bearer " + FAKE["jwt"])
         self.assertEqual((counts["jwt"], counts["bearer-token"]), (1, 0))
 
-    def test_redaction_is_stable_and_idempotent(self):
-        once, _ = rd.redact("token " + FAKE["github-token"])
-        twice, counts = rd.redact(once)
-        self.assertEqual(once, twice)
-        self.assertEqual(sum(counts.values()), 0)
-        self.assertEqual(once, rd.redact("token " + FAKE["github-token"])[0])
+    def test_redaction_is_stable_and_idempotent_for_every_kind(self):
+        samples = [f"key {value}" for value in FAKE.values()] + [
+            "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----",
+            "https://svc:pw12345@db.example.com/", "Bearer abcdefghijklmnop1234", 'password: "correct horse battery"',
+            "secret='abcdefgh'", "api_key=abcdefgh", "mail jane.doe@corp.example.org",
+        ]
+        for sample in samples:
+            once, first = rd.redact(sample)
+            self.assertGreater(sum(first.values()), 0, sample)
+            twice, again = rd.redact(once)
+            self.assertEqual((once, sum(again.values())), (twice, 0), sample)
+            self.assertEqual(once, rd.redact(sample)[0], sample)
+
+    def test_tags_are_never_redacted_again(self):
+        once, _ = rd.redact("config google " + FAKE["google-api-key"] + " slack " + FAKE["slack-token"])
+        self.assertNotIn("[REDACTED:assigned-secret", once)
+        self.assertEqual(sum(rd.redact(once)[1].values()), 0)
+
+    def test_quoted_values_are_redacted_whole(self):
+        text, counts = rd.redact('password: "correct horse battery staple"\n"apiKey": \'two words here\'')
+        self.assertEqual(counts["assigned-secret"], 2)
+        for word in ("correct", "horse", "staple", "two words"):
+            self.assertNotIn(word, text)
+
+    def test_pgp_and_truncated_key_blocks(self):
+        pgp = "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP " + "PRIVATE KEY BLOCK-----\nafter"
+        text, counts = rd.redact(pgp)
+        self.assertEqual(counts["private-key"], 1)
+        self.assertNotIn("lQOYBF", text)
+        self.assertTrue(text.endswith("\nafter"))
+        cut, counts = rd.redact("log:\n-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n...truncated")
+        self.assertEqual(counts["private-key"], 1)
+        self.assertNotIn("b3BlbnNzaC1rZXk", cut)
+
+    def test_long_hostile_input_stays_fast(self):
+        hostile = "x_secret_" * 455 + " " + "a." * 2000 + "@" + " " + "-" * 4000 + " " + "a@" * 2000
+        started = time.perf_counter()
+        rd.redact(hostile)
+        self.assertLess(time.perf_counter() - started, 2.0)
 
 
 class Cli(unittest.TestCase):
@@ -89,6 +123,19 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("café owner [REDACTED:email:", out)
             self.assertEqual(run(REDACT, Path(tmp) / "missing.txt")[0], 2)
+
+    def test_utf16_evidence_is_decoded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "powershell-output.txt"
+            path.write_text("key " + FAKE["aws-access-key-id"], encoding="utf-16")
+            self.assertEqual(run(REDACT, "--check", path)[0], 1)
+            code, out, _ = run(REDACT, path)
+            self.assertEqual(code, 0)
+            self.assertIn("[REDACTED:aws-access-key-id:", out)
+
+    def test_a_redacted_report_passes_the_check(self):
+        redacted, _ = rd.redact("\n".join(f"found {value}" for value in FAKE.values()))
+        self.assertEqual(run(REDACT, "--check", stdin=redacted)[0], 0)
 
 
 if __name__ == "__main__":

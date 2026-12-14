@@ -16,7 +16,7 @@ HEADINGS = ("## Before you start", "## Never", "## Workflow", "## Report")
 URL = re.compile(r"https?://[^\s)>\]`\"'<|]+")
 OWN = ("https://github.com/afel6/defensive-audit-skills",)
 EXAMPLE_HOSTS = re.compile(r"^https?://([a-z0-9-]+\.)*example\.(com|org|net)(/|$)")
-NOT_CITED = ("cisecurity.org", "top10.owasp.org", "owasp.org/Top10", "github.com/SigmaHQ/sigma/")
+NOT_CITED = ("cisecurity.org", "top10.owasp.org", "owasp.org/Top10", "github.com/SigmaHQ/sigma/", "testssl")
 
 
 def skill_text(name):

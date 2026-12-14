@@ -29,7 +29,6 @@ Each licence was checked on 2026-12-14 at the source's own site, its LICENSE fil
 | syft | https://github.com/anchore/syft | Apache-2.0 |
 | trivy | https://github.com/aquasecurity/trivy | Apache-2.0 |
 | checkov | https://github.com/bridgecrewio/checkov | Apache-2.0 |
-| testssl.sh | https://github.com/testssl/testssl.sh | GPL-2.0 |
 | sigma-cli | https://github.com/SigmaHQ/sigma-cli | LGPL-2.1 |
 
 The skills also name standard system tools as the operating system ships them: curl, OpenSSL, dig, sha256sum and certutil.
@@ -48,6 +47,7 @@ The skills also name standard system tools as the operating system ships them: c
 | CIS Critical Security Controls v8.1 | CC-BY-NC-ND-4.0 | Not cited. NonCommercial and NoDerivatives do not fit an Apache-2.0 repo. |
 | OWASP Top 10:2025 | The repo says CC-BY-SA-4.0, the site footer says CC-BY-3.0 | Not cited until OWASP resolves the conflict. |
 | SigmaHQ detection rules | DRL-1.1 | No rule copied; the skill tells users to keep authors and links if they adapt one. |
+| testssl.sh (https://github.com/testssl/testssl.sh) | GPL-2.0 | Not named in the skills. A default run sends vulnerability probes and many connections, which is too active for the passive `tls-check`. |
 | YARA and YARA-X | BSD-3-Clause | Not needed in this first set (no malware-analysis skill). |
 | MITRE D3FEND | MITRE terms of use | Not needed in this first set. |
 | NIST CSF 2.0 | US Government work | Not needed in this first set. |

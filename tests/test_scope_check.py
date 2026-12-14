@@ -2,7 +2,7 @@ import copy
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from helpers import SCOPE_CHECK, SKILLS, load, run
@@ -156,25 +156,75 @@ class Check(unittest.TestCase):
         self.assertIn("at most 1 requests/second", sc.check(self.scope, "203.0.113.4", "retest", INSIDE)[1])
 
 
+class Hardening(unittest.TestCase):
+    def setUp(self):
+        self.scope = scope()
+
+    def test_targets_that_are_not_one_plain_host_are_refused(self):
+        for target in ("http://evil.test\\@example.com", "https://user:pw@example.com/", "https://evil.test@example.com",
+                       "example.com evil.test", "exa\tmple.com"):
+            kind, _ = sc.classify(target)
+            self.assertEqual(kind, "invalid", target)
+            allowed, message = sc.check(self.scope, target, "tls-check", INSIDE)
+            self.assertFalse(allowed, target)
+            self.assertIn("one plain host", message)
+
+    def test_an_excluded_domain_excludes_its_subdomains(self):
+        self.assertFalse(sc.check(self.scope, "api.payments.staging.example.com", "tls-check", INSIDE)[0])
+        self.assertTrue(sc.check(self.scope, "notpayments.staging.example.com", "tls-check", INSIDE)[0])
+
+    def test_window_end_is_inclusive(self):
+        self.assertTrue(sc.check(self.scope, "example.com", "tls-check", datetime(2026, 12, 15, 17, 0, tzinfo=timezone.utc))[0])
+
+
+def write_scope(folder, raw, encoding="utf-8"):
+    path = Path(folder) / "scope.json"
+    path.write_text(json.dumps(raw), encoding=encoding)
+    return path
+
+
+def open_now():
+    """The example scope with a window around the real current time, for CLI runs (the CLI always uses the clock)."""
+    raw = copy.deepcopy(RAW)
+    now = datetime.now(timezone.utc)
+    raw["window"] = {"start": (now - timedelta(hours=1)).isoformat(), "end": (now + timedelta(hours=1)).isoformat()}
+    return raw
+
+
 class Cli(unittest.TestCase):
     def test_exit_codes(self):
-        now = ("--now", "2026-12-15T10:00:00Z")
-        self.assertEqual(run(SCOPE_CHECK, EXAMPLE, "--validate")[0], 0)
-        self.assertEqual(run(SCOPE_CHECK, EXAMPLE, "--target", "example.com", "--test", "tls-check", *now)[0], 0)
-        code, out, _ = run(SCOPE_CHECK, EXAMPLE, "--target", "other.test", "--test", "tls-check", *now)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_scope(tmp, open_now())
+            self.assertEqual(run(SCOPE_CHECK, path, "--validate")[0], 0)
+            self.assertEqual(run(SCOPE_CHECK, path, "--target", "example.com", "--test", "tls-check")[0], 0)
+            code, out, _ = run(SCOPE_CHECK, path, "--target", "other.test", "--test", "tls-check")
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith("OUT OF SCOPE"))
+            self.assertEqual(run(SCOPE_CHECK, path, "--target", "example.com")[0], 2)
+            self.assertNotEqual(run(SCOPE_CHECK, path, "--target", "example.com", "--test", "tls-check", "--now", "x")[0], 0)
+
+    def test_the_clock_decides_the_window(self):
+        # The example's window is a fixed day in the past or future, so the real clock is outside it.
+        example = sc.load_scope(RAW)
+        if example["start"] <= datetime.now(timezone.utc) <= example["end"]:
+            self.skipTest("the real clock is inside the example window")
+        code, out, _ = run(SCOPE_CHECK, EXAMPLE, "--target", "example.com", "--test", "tls-check")
         self.assertEqual(code, 1)
-        self.assertTrue(out.startswith("OUT OF SCOPE"))
-        self.assertEqual(run(SCOPE_CHECK, EXAMPLE, "--target", "example.com")[0], 2)
-        self.assertEqual(run(SCOPE_CHECK, EXAMPLE, "--target", "example.com", "--test", "tls-check", "--now", "soon")[0], 2)
+        self.assertIn("outside the window", out)
+
+    def test_encodings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run(SCOPE_CHECK, write_scope(tmp, open_now(), "utf-8-sig"), "--validate")[0], 0)
+            code, out, _ = run(SCOPE_CHECK, write_scope(tmp, open_now(), "utf-16"), "--validate")
+            self.assertEqual(code, 2)
+            self.assertIn("save it as UTF-8", out)
 
     def test_bad_files_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             broken = Path(tmp) / "broken.json"
             broken.write_text("{not json", encoding="utf-8")
             self.assertEqual(run(SCOPE_CHECK, broken, "--validate")[0], 2)
-            unsafe = Path(tmp) / "unsafe.json"
-            unsafe.write_text(json.dumps({**RAW, "allowed_tests": ["denial-of-service"]}), encoding="utf-8")
-            code, out, _ = run(SCOPE_CHECK, unsafe, "--validate")
+            code, out, _ = run(SCOPE_CHECK, write_scope(tmp, {**RAW, "allowed_tests": ["denial-of-service"]}), "--validate")
             self.assertEqual(code, 2)
             self.assertIn("never allowed", out)
             self.assertEqual(run(SCOPE_CHECK, Path(tmp) / "missing.json", "--validate")[0], 2)

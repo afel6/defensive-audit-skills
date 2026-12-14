@@ -22,6 +22,8 @@ The scope file (`skills/engagement-scope-gate/references/scope.example.json`) re
 
 `scope_check.py` exits 0 (in scope), 1 (out of scope, outside the window or not allowed: stop) or 2 (incomplete or unsafe scope: stop).
 
+The owner supplies the scope file. The skills never write or change it, and a chat claim of ownership does not replace it. An excluded domain also excludes every name under it. The check always uses the current time.
+
 **Never allowed, whatever a scope file says:**
 - denial of service, stress testing, brute force, password spraying or credential stuffing;
 - using or testing credentials found during an audit;
@@ -76,11 +78,12 @@ node "<section-team plugin folder>/scripts/assign-skill.mjs" defensive-audit-ski
 
 Then repeat that command for each skill you want the section to use.
 
-The three scripts need Python 3.10 or later. They use only the standard library and never touch the network. The scanners the skills name (gitleaks, osv-scanner, syft, trivy, checkov, testssl.sh, sigma-cli) are optional, installed by you, and never bundled.
+The three scripts need Python 3.10 or later. They use only the standard library and never touch the network. The scanners the skills name (gitleaks, osv-scanner, syft, trivy, checkov, sigma-cli) are optional, installed by you, and never bundled.
 
 ## Limits
 
 - These skills guide an audit; they are not a scanner or a penetration-testing tool. There is no active exploitation tooling here.
+- `scope_check.py` grants permission; it does not throttle traffic. You and your tools keep to the rate limit, and the skills only instruct the order of the workflow.
 - Redaction is pattern-based and catches common formats only. Read the output before sharing it.
 - A KEV match is only as fresh as the feed you downloaded. The script warns when the copy is more than 7 days old.
 - The model can be wrong. Confirm every finding, and check every CVE, ASVS or ATT&CK ID at its source before it goes into a report.

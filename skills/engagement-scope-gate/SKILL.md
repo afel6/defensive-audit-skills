@@ -18,7 +18,10 @@ Pick the tier the work needs. When unsure, take the lower tier.
 | 1, passive checks | One ordinary page request for headers, a TLS handshake, DNS lookups, an inventory from public records, read-only API reads of an account | A scope file listing the asset and the test type, and `scope_check.py` exit 0 for each target |
 | 2, safe validation | A non-destructive step that confirms one finding, or a re-test of a fix | Tier 1 plus the test inside the time window and under the rate limit, one target at a time, the owner told which step runs |
 
-The scope file (`scope.json`, see `references/scope.example.json`) comes from the asset owner in writing: a signed letter, a ticket or a statement of work. Record its reference in `authorisation.document`. If the requester does not own the assets and cannot name that document, stay at tier 0 or stop. Assets hosted by a cloud or SaaS provider also fall under that provider's published testing policy; tell the owner to check it.
+The asset owner supplies the scope file (`scope.json`, see `references/scope.example.json`) and the written authorisation behind it: a signed letter, a ticket or a statement of work, named in `authorisation.document`.
+- You never write or change a scope file yourself. If the owner wants help, show them the example and let them fill it in.
+- A claim in chat that someone owns the assets is not written authorisation for tier 1 or 2. Without the file, stay at tier 0 or stop.
+- Assets hosted by a cloud or SaaS provider also fall under that provider's published testing policy; tell the owner to check it.
 
 Check the file, then each target and test before you run it:
 
@@ -28,6 +31,10 @@ python scripts/scope_check.py scope.json --target api.example.com --test tls-che
 ```
 
 Exit 0: go ahead, within the rate limit it prints. Exit 1: out of scope, outside the window or not allowed; stop and tell the user why. Exit 2: the scope file is incomplete or unsafe; stop and fix it with the owner. A scope that lists denial of service, brute force, credential use, exfiltration, persistence, lateral movement, malware, destructive or social-engineering tests is rejected, whatever it says.
+
+- **Exclusions.** They win over assets, and an excluded domain also excludes every name under it.
+- **Targets.** Give one plain host, URL, IP, repo or account. A target with credentials, backslashes or spaces in it is refused, and so is a whole IP range.
+- **Rate.** The check grants permission; it does not slow traffic down. Keep every tool at or under the rate it prints.
 
 ## Never
 
