@@ -200,7 +200,7 @@ def self_test():
             "subtotal": 500, "tax": 100, "total": 600}
 
     def variant(number="T-0001", line=None, **changes):
-        inv = dict(good, number=number, **changes)
+        inv: dict[str, object] = dict(good, number=number, **changes)
         if line:
             inv["lines"] = [dict(good["lines"][0], **line)]
         return inv

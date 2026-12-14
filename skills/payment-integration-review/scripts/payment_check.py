@@ -169,10 +169,10 @@ def counts(findings):
 
 def self_test():
     """Built-in passing and failing cases, in memory; prints one summary line."""
-    def order(oid, amount=100, fulfilled=False):
+    def order(oid, amount: object = 100, fulfilled=False):
         return {"id": oid, "amount": amount, "currency": "EUR", "fulfilled": fulfilled}
 
-    def pay(pid, oid, amount=100, status="succeeded", currency="EUR"):
+    def pay(pid, oid, amount: object = 100, status="succeeded", currency="EUR"):
         return {"id": pid, "order_id": oid, "status": status, "amount": amount, "currency": currency}
 
     clean = {"orders": [order("o1", fulfilled=True)], "payments": [pay("p1", "o1")],

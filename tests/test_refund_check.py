@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import FIXTURES, SKILLS, load, run  # noqa: F401  (FIXTURES unused: fixtures are built in each test)
+from helpers import SKILLS, load, run  # noqa: F401  (FIXTURES unused: fixtures are built in each test)
 
 SCRIPT = SKILLS / "refund-controls-review" / "scripts" / "refund_check.py"
 rc = load(SCRIPT)

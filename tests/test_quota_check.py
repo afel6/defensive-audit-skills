@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import FIXTURES, SKILLS, load, run  # noqa: F401  (fixtures are built in memory, not read from FIXTURES)
+from helpers import SKILLS, load, run  # noqa: F401  (fixtures are built in memory, not read from FIXTURES)
 
 QUOTA_CHECK = SKILLS / "quota-enforcement-review" / "scripts" / "quota_check.py"
 qc = load(QUOTA_CHECK)

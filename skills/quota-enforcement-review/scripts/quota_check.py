@@ -145,7 +145,7 @@ def self_test():
     def found(usage, limits=(limit,)):
         return sorted({f["check"] for f in audit({"limits": list(limits), "usage": usage})})
 
-    def ev(rid, units=5, at="2099-01-01T10:00:00Z", tenant="t"):
+    def ev(rid, units: object = 5, at: object = "2099-01-01T10:00:00Z", tenant="t"):
         return {"id": rid, "tenant": tenant, "metric": "m", "units": units, "at": at}
 
     def rejects(export):

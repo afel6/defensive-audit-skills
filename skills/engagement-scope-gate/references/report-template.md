@@ -1,6 +1,6 @@
 # Security audit report: <engagement id>
 
-Run `python "${CLAUDE_SKILL_DIR}/scripts/redact.py" --check` (the engagement-scope-gate skill's redactor) on this file before sharing it. Share it only on exit 0.
+Before sharing this file, run the engagement-scope-gate skill's redactor on it in check mode; step 7 (Close-out) of that skill gives the exact command. Share it only on exit 0.
 
 ## 1. Scope and authorisation
 
