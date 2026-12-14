@@ -88,7 +88,7 @@ The three scripts need Python 3.10 or later. They use only the standard library 
 - A KEV match is only as fresh as the feed you downloaded. The script warns when the copy is more than 7 days old.
 - The model can be wrong. Confirm every finding, and check every CVE, ASVS or ATT&CK ID at its source before it goes into a report.
 - Authorisation is your responsibility. A scope file records it; it does not create it. Nothing here is legal advice.
-- **Model access.** The work here (code review, triage, detection engineering, posture checks) is within what generally available Claude models support. It does not need Anthropic's Cyber Verification Program (CVP), and these skills never try to get around model safeguards. CVP Defense Access can reduce false-positive interruptions for verified security professionals; individuals apply through Anthropic's official route. It changes none of the rules above.
+- **Model access.** The work here (code review, triage, detection engineering, posture checks) is within what generally available Claude models support. It does not need Anthropic's Cyber Verification Program (CVP), and these skills never try to get around model safeguards. CVP Defense Access can reduce false-positive interruptions for verified security professionals; individuals apply through Anthropic's official route. It changes none of the rules above. CVP access covers internal use by default: your own systems, and bug bounty work you do independently. Security work for clients is external use and needs CVP's separate approval for each service first. See https://support.claude.com/en/articles/14604842-cyber-verification-program.
 
 ## Sources and licences
 

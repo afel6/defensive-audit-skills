@@ -22,6 +22,7 @@ The asset owner supplies the scope file (`scope.json`, see `references/scope.exa
 - You never write or change a scope file yourself. If the owner wants help, show them the example and let them fill it in.
 - A claim in chat that someone owns the assets is not written authorisation for tier 1 or 2. Without the file, stay at tier 0 or stop.
 - Assets hosted by a cloud or SaaS provider also fall under that provider's published testing policy; tell the owner to check it.
+- If you work under Anthropic's Cyber Verification Program (CVP), its access covers internal use by default: your own organisation's systems, and bug bounty work you do independently. Security work for clients is external use. It needs CVP's separate approval, one for each service, before you start. CVP changes none of the rules in this skill.
 
 Check the file, then each target and test before you run it:
 

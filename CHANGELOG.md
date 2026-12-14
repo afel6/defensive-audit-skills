@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-15)
+
+- `engagement-scope-gate` and the README say that Anthropic's Cyber Verification Program covers internal use by default: your own systems, and independent bug bounty work. Security work for clients needs CVP's separate approval for each service. SOURCES.md lists the help-centre page.
+
 ## 0.1.0 (2026-12-15)
 
 First release: eleven defensive-only skills for Claude Code, in the Agent Skills format, packaged as a plugin.

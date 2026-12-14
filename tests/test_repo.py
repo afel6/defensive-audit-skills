@@ -85,7 +85,7 @@ class Skills(unittest.TestCase):
     def test_gate_documents_its_scripts_and_example(self):
         text = skill_text("engagement-scope-gate")
         for needle in ("scripts/scope_check.py", "scripts/redact.py", "references/scope.example.json",
-                       "references/report-template.md", "Stop on impact"):
+                       "references/report-template.md", "Stop on impact", "internal use by default"):
             self.assertIn(needle, text)
         example = json.loads((SKILLS / "engagement-scope-gate" / "references" / "scope.example.json").read_text("utf-8"))
         load(SCOPE_CHECK).load_scope(example)
