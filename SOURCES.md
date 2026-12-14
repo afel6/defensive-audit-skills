@@ -20,6 +20,12 @@ Each licence was checked on 2026-12-14 at the source's own site, its LICENSE fil
 | SPDX specification | https://github.com/spdx/spdx-spec | Community-Spec-1.0 (some older parts CC-BY-3.0) | SBOM format, named | None; nothing copied |
 | OSV schema | https://github.com/ossf/osv-schema | Apache-2.0 (schema); advisory data carries each source's own licence | Named as the data behind osv-scanner | Cite advisory IDs; do not copy advisory text |
 
+## Program terms referenced
+
+| Source | Official URL | Terms | How it is used here |
+|---|---|---|---|
+| Anthropic Cyber Verification Program (Claude Help Center) | https://support.claude.com/en/articles/14604842-cyber-verification-program | Anthropic help-centre page; linked only, no text copied | README and `engagement-scope-gate` say that CVP access covers internal use by default, and that client work needs separate approval. Checked on 2026-12-15. |
+
 ## Tools the skills name (installed by the user, never bundled)
 
 | Tool | Official URL | Licence |
