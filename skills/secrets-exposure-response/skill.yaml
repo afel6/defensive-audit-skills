@@ -1,0 +1,5 @@
+name: "secrets-exposure-response"
+title: "Secrets exposure response"
+description: "Find and respond to exposed secrets in repositories the requester owns - scan working trees and git history, triage hits without ever using them, have the owner revoke and rotate, clean history with the owner's agreement and add prevention. Use when asked to scan a repo for secrets, or when a key, token or password has leaked."
+category: "Security"
+include_in_prompt: true

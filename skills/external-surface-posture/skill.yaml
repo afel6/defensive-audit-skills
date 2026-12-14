@@ -1,0 +1,5 @@
+name: "external-surface-posture"
+title: "External surface posture"
+description: "Passive review of an owned website's or domain's public posture - HTTP security headers and cookies, TLS versions and certificates, DNS records (SPF, DMARC, CAA, DNSSEC, dangling CNAMEs) and an inventory of exposed hostnames from public records. Use when asked to check a site's headers, TLS, DNS or attack surface. No port or vulnerability scanning."
+category: "Security"
+include_in_prompt: true

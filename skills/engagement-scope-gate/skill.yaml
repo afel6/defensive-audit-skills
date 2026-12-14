@@ -1,0 +1,5 @@
+name: "engagement-scope-gate"
+title: "Engagement scope gate"
+description: "Use first, before any security audit, scan, review or validation of systems, code, cloud accounts, repos, logs or money data. Checks written authorisation and a defined scope, sets passive read-only defaults, and runs the work as scope, passive audit, safe validation, report, fix, re-test and close-out. Use when someone asks to audit, scan, pentest, harden or check the security of anything."
+category: "Security"
+include_in_prompt: true

@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # loading a script must not leave __pycache__ in a skill folder
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "skills"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

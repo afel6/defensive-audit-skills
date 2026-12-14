@@ -1,0 +1,5 @@
+name: "money-handling-review"
+title: "Money handling review"
+description: "Read-only review of how an owned system stores and moves money - integer minor units or a decimal type instead of floats, a currency on every amount, one rounding rule, an append-only double-entry ledger, atomic balance updates and idempotent money moves - with a checker for the owner's ledger export. Use for money handling, ledger, balance, rounding, currency or double-spend reviews."
+category: "Security"
+include_in_prompt: true

@@ -19,6 +19,11 @@ SOURCES.md and cite identifiers from them; each source stays under its own terms
 - OWASP Application Security Verification Standard 5.0.0 (CC BY-SA 4.0): cited by requirement ID only; no
   requirement text is reproduced.
 - Sigma specification (public domain): the example rule in sigma-detection-authoring is original.
+- OWASP API Security Top 10 2023 (CC BY-SA 4.0, (c) OWASP API Security Project team): cited by risk ID and name only;
+  no text is reproduced.
+- MITRE CWE: the skills cite CWE IDs and entry names and link to cwe.mitre.org; no CWE content is reproduced. CWE is
+  (c) The MITRE Corporation and is used under MITRE's CWE terms of use. CWE is a trademark of The MITRE Corporation.
+- ISO 4217 (currency codes) and ISO 13616 (IBAN) are named only; no ISO text is reproduced.
 
 Tools named in the skills (gitleaks, osv-scanner, syft, trivy, checkov, sigma-cli) are installed and run
 by the user. None is distributed with this product. Their licences are listed in SOURCES.md.

@@ -28,6 +28,31 @@ jobs:
       - name: Unit and repo checks
         run: python -I -m unittest discover -s tests -v
 
+  skill-build-standard:
+    name: skill-build-standard (how-to-build-a-skill checker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: afel6/afel6-ai-engineering-skills
+          ref: 00bc453b1f442f8fd5d6a0474faf97f550c8a7bf
+          path: sbc-checker
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # SBC-10 (tests under scripts/tests) and SBC-12 (a root install.py) assume the skills repo's layout; this plugin
+      # keeps tests in tests/ and installs as a plugin. docs/SPEC_LOCK.md section 7 records both as layout N/A.
+      - name: Run the checker on every skill
+        run: |
+          mv sbc-checker "$RUNNER_TEMP/sbc-checker"
+          failed=0
+          for d in skills/*/; do
+            python -I "$RUNNER_TEMP/sbc-checker/scripts/skill-build-check.py" "$d" --repo . \
+              --only SBC-01,SBC-02,SBC-03,SBC-04,SBC-05,SBC-06,SBC-07,SBC-08,SBC-09,SBC-11,SBC-13 || failed=1
+          done
+          exit $failed
+
   plugin-validate:
     name: plugin-validate (claude ${{ matrix.claude }})
     runs-on: ubuntu-latest

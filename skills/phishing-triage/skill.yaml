@@ -1,0 +1,5 @@
+name: "phishing-triage"
+title: "Phishing triage"
+description: "Triage a reported suspicious email that the requester's organisation received - read headers and authentication results, defang and assess links and attachments without opening them, find other recipients from the owner's mail logs, and recommend containment. Use when someone reports a phishing email or asks whether a message is malicious."
+category: "Security"
+include_in_prompt: true

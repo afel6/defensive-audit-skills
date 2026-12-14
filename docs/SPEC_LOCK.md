@@ -237,7 +237,7 @@ Columns:
 | GR-04 | Stop on impact | engagement-scope-gate | test_traceability.py::Matrix::test_every_row_is_traceable | ## Stop on impact |
 | GR-05 | Redaction covers card numbers (Luhn) and IBANs (mod-97) | engagement-scope-gate | test_redact.py::Financial::test_cards_and_ibans_are_masked | card numbers that pass the Luhn check |
 | GR-06 | Known payment-provider hosts are refused as targets | engagement-scope-gate | test_scope_check.py::Hardening::test_payment_providers_are_never_targets | third-party payment infrastructure |
-| GR-07 | No real transactions and no provider calls in money skills | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | Never call the payment provider |
+| GR-07 | No real transactions, no payment-provider abuse and no provider calls, in the same words in all five money skills | repo | test_repo.py::Skills::test_money_skills_forbid_transactions_and_provider_calls | skills/quota-enforcement-review/SKILL.md: no real transactions and no payment-provider abuse |
 | GR-08 | A new passive test type for owner data exports | engagement-scope-gate | test_scope_check.py::Classify::test_data_review_is_passive | `data-review` |
 | OWN-01 | Purpose, and assumption A1 stated in the skill | ownership-authorisation-review | test_traceability.py::Matrix::test_every_row_is_traceable | "Dominic ownership" |
 | OWN-02 | Passive ownership and authorisation checks | ownership-authorisation-review | test_traceability.py::Matrix::test_every_row_is_traceable | checks owner or tenant on the server |
@@ -247,28 +247,28 @@ Columns:
 | OWN-06 | Re-test | ownership-authorisation-review | test_traceability.py::Matrix::test_every_row_is_traceable | Repeat the same cross-account request |
 | MNY-01 | Passive money-handling checks | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | never binary floating point |
 | MNY-02 | Double-entry balance per currency | money-handling-review | test_money_check.py::Checks::test_unbalanced_transaction_is_a_finding | ${CLAUDE_SKILL_DIR}/scripts/money_check.py |
-| MNY-03 | Integer minor units and currency codes | money-handling-review | test_money_check.py::Checks::test_fractional_amount_and_bad_currency | integer minor units |
-| MNY-04 | Duplicate entry IDs and idempotency keys | money-handling-review | test_money_check.py::Checks::test_duplicates_are_findings | idempotency |
-| MNY-05 | Safe validation without moving money; severity; fix; re-test | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | Never move real money |
-| INV-01 | Passive invoice checks | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | credit note |
+| MNY-03 | Integer minor units and currency codes | money-handling-review | test_money_check.py::Checks::test_fractional_amount_and_bad_currency | `MNY-CURRENCY` (medium) |
+| MNY-04 | Duplicate entry IDs and idempotency keys | money-handling-review | test_money_check.py::Checks::test_duplicates_are_findings | `MNY-DUP-KEY` (high) |
+| MNY-05 | Safe validation without moving money | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | Never move real money |
+| INV-01 | Passive invoice checks | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | an issued invoice is immutable, and every correction is made by credit note |
 | INV-02 | Numbering duplicates and gaps | invoice-integrity-review | test_invoice_check.py::Checks::test_duplicate_and_gap_numbers | ${CLAUDE_SKILL_DIR}/scripts/invoice_check.py |
 | INV-03 | Line, tax and total arithmetic in minor units | invoice-integrity-review | test_invoice_check.py::Checks::test_arithmetic_mismatches | quantity times unit price |
 | INV-04 | Currency consistency and negative totals | invoice-integrity-review | test_invoice_check.py::Checks::test_currency_and_negative_total | negative total |
-| INV-05 | Safe validation with a harmless marker; severity; fix; re-test | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | harmless markup marker |
+| INV-05 | Safe validation with a harmless marker | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | harmless markup marker |
 | PAY-01 | Passive payment-integration checks | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | constant-time |
 | PAY-02 | Duplicate provider events processed twice | payment-integration-review | test_payment_check.py::Checks::test_duplicate_events | ${CLAUDE_SKILL_DIR}/scripts/payment_check.py |
 | PAY-03 | Captured amount or currency differs from the order | payment-integration-review | test_payment_check.py::Checks::test_amount_and_currency_mismatch | server sets amount and currency |
 | PAY-04 | Fulfilled without a succeeded payment | payment-integration-review | test_payment_check.py::Checks::test_fulfilled_without_success | fulfilled only after |
-| PAY-05 | Safe validation with a bad-signature webhook to the owner's endpoint; severity; fix; re-test | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | wrong signature |
+| PAY-05 | Safe validation with a bad-signature webhook to the owner's endpoint | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | wrong signature |
 | REF-01 | Passive refund checks | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | original payment method |
 | REF-02 | Over-refund beyond captured | refund-controls-review | test_refund_check.py::Checks::test_over_refund | ${CLAUDE_SKILL_DIR}/scripts/refund_check.py |
 | REF-03 | Currency mismatch and refunds on unsucceeded payments | refund-controls-review | test_refund_check.py::Checks::test_currency_and_status | did not succeed |
 | REF-04 | Duplicate refund IDs or keys; approval threshold | refund-controls-review | test_refund_check.py::Checks::test_duplicates_and_approval | second approver |
-| REF-05 | Safe validation only with mocked provider; severity; fix; re-test | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | mocked or stubbed |
+| REF-05 | Safe validation only with a mocked or stubbed provider | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | mocked or stubbed |
 | QTA-01 | Passive quota checks | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | check-then-increment |
 | QTA-02 | Usage over the limit in a window | quota-enforcement-review | test_quota_check.py::Checks::test_over_limit_window | ${CLAUDE_SKILL_DIR}/scripts/quota_check.py |
 | QTA-03 | Non-positive events, duplicate event IDs, tenants with no limit | quota-enforcement-review | test_quota_check.py::Checks::test_bad_events_and_missing_limits | double metering |
-| QTA-04 | Safe validation: at most one over-limit request; severity; fix; re-test | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | at most one request beyond the limit |
+| QTA-04 | Safe validation: at most one over-limit request | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | at most one request beyond the limit |
 | SB-01 | `skill.yaml` with five keys; description at most 400 characters and equal to SKILL.md | repo | test_repo.py::Skills::test_skill_yaml_matches_frontmatter | skills/engagement-scope-gate/skill.yaml: include_in_prompt |
 | SB-02 | Frontmatter closed; name equals folder; Agent Skills name rules | repo | test_repo.py::Skills::test_frontmatter_follows_the_agent_skills_spec | skills/payment-integration-review/SKILL.md: name: payment-integration-review |
 | SB-03 | Bundled files named as `${CLAUDE_SKILL_DIR}/...`; no path leaves a skill; no bare script path | repo | test_repo.py::Skills::test_bundled_paths_use_the_skill_dir | skills/engagement-scope-gate/SKILL.md: ${CLAUDE_SKILL_DIR}/scripts/scope_check.py |
@@ -279,25 +279,78 @@ Columns:
 | WIN-02 | CRLF input parses | repo | test_windows.py::Windows::test_crlf_inputs | tests/test_windows.py: \r\n |
 | WIN-03 | A cp1252 console never crashes the scripts | repo | test_windows.py::Windows::test_cp1252_console | tests/test_windows.py: cp1252 |
 | WIN-04 | LF checkout on every OS | repo | test_windows.py::Windows::test_checkout_is_lf | .gitattributes: eol=lf |
+| OWN-07 | Assets stated in the skill | ownership-authorisation-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Assets.** The owner's application code |
+| MNY-06 | Purpose and assets stated in the skill | money-handling-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Purpose.** Find money stored or calculated |
+| MNY-07 | Severity rules | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | Critical: an imbalance (`MNY-BALANCE`) |
+| MNY-08 | Fix guidance | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | A transaction alone around a read-then-write still loses updates |
+| MNY-09 | Re-test | money-handling-review | test_traceability.py::Matrix::test_every_row_is_traceable | Run the step 2 command on a fresh export |
+| INV-06 | Purpose and assets stated in the skill | invoice-integrity-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Purpose.** Find invoices whose numbers |
+| INV-07 | Severity rules | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | Critical: an invoice readable by another customer |
+| INV-08 | Fix guidance | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | keep invoices immutable after issue, correct them with a credit note |
+| INV-09 | Re-test | invoice-integrity-review | test_traceability.py::Matrix::test_every_row_is_traceable | open the rendered output of the step 3 marker invoice again |
+| PAY-06 | Purpose and assets stated in the skill | payment-integration-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Purpose.** Find payment integrations |
+| PAY-07 | Severity rules | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | Critical: unsigned or wrongly signed webhooks accepted |
+| PAY-08 | Fix guidance | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | add idempotency keys to payment creation, de-duplicate events by ID |
+| PAY-09 | Re-test | payment-integration-review | test_traceability.py::Matrix::test_every_row_is_traceable | send the bad-signature webhook again |
+| REF-06 | Purpose and assets stated in the skill | refund-controls-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Purpose.** Find refund paths |
+| REF-07 | Severity rules | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | Critical: an over-refund or a double refund is possible |
+| REF-08 | Fix guidance | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | maker-checker approval above a threshold |
+| REF-09 | Re-test | refund-controls-review | test_traceability.py::Matrix::test_every_row_is_traceable | run only the owner's regression tests that stub the provider |
+| QTA-05 | Purpose and assets stated in the skill | quota-enforcement-review | test_repo.py::Skills::test_every_skill_states_purpose_and_assets | **Purpose.** Find usage limits |
+| QTA-06 | Severity rules | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | High: no enforcement on a paid or expensive resource |
+| QTA-07 | Fix guidance | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | one enforcement point that every path goes through |
+| QTA-08 | Re-test | quota-enforcement-review | test_traceability.py::Matrix::test_every_row_is_traceable | send the single over-limit request again |
+| SB-07 | CI runs the skill-build checker on every skill | repo | test_repo.py::Manifests::test_ci_runs_the_skill_build_checker | .github/workflows/ci.yml: skill-build-check.py |
 <!-- matrix:end -->
 
 ## 7. Skill-build findings
 
-These come from the `skill-build-check.py` baseline, run per skill on the 0.1.1 head (b4c4e74). All eleven skills exited 1. The status column is updated with the final run on the release head.
+These come from the `skill-build-check.py` baseline, run per skill on the 0.1.1 head (b4c4e74). All eleven skills exited 1.
+
+The status column reflects the run on the 0.2.0 working tree: every one of the 17 skills exits 0 with `--only SBC-01,SBC-02,SBC-03,SBC-04,SBC-05,SBC-06,SBC-07,SBC-08,SBC-09,SBC-11,SBC-13`. CI's `skill-build-standard` job repeats that run on the pushed head.
 
 | Finding | Skills | Disposition | Status |
 |---|---|---|---|
-| SBC-01: `skill.yaml` missing | all 11 | Add `skill.yaml` to every skill (SB-01) | open |
-| SBC-01: description over 400 characters | sigma-detection-authoring (452) | Trim to at most 400; the test enforces it (SB-01) | open |
-| SBC-07: `redact.py` exits 0 on an empty file and on unreadable bytes | engagement-scope-gate | Fail closed with exit 2 (SB-04) | open |
-| SBC-07: no `--self-test` | scope_check.py, redact.py, kev_match.py | Add `--self-test` (SB-04) | open |
-| SBC-06: `--json` option of kev_match.py not documented | dependency-vulnerability-triage | Document it | open |
-| SBC-11: GitHub links have no SOURCES.md bullet entry | 8 skills | Convert SOURCES.md to bullets with a licence and "Cited in" (SB-05) | open |
+| SBC-01: `skill.yaml` missing | all 11 | Add `skill.yaml` to every skill (SB-01) | fixed |
+| SBC-01: description over 400 characters | sigma-detection-authoring (452) | Trim to at most 400; the test enforces it (SB-01) | fixed |
+| SBC-07: `redact.py` exits 0 on an empty file and on unreadable bytes | engagement-scope-gate | Fail closed with exit 2 (SB-04) | fixed |
+| SBC-07: no `--self-test` | scope_check.py, redact.py, kev_match.py | Add `--self-test` (SB-04) | fixed |
+| SBC-06: `--json` option of kev_match.py not documented | dependency-vulnerability-triage | Document it | fixed |
+| SBC-11: GitHub links have no SOURCES.md bullet entry | 8 skills | Convert SOURCES.md to bullets with a licence and "Cited in" (SB-05) | fixed |
+| SBC-07 not run: the skill names no Python script | 10 skills without a script | Nothing to probe. Every skill that has a script passes SBC-07 | not applicable |
+| SBC-02 skips local `__pycache__` folders | engagement-scope-gate, dependency-vulnerability-triage (local runs only) | Earlier local test runs left gitignored bytecode caches, which are never committed or installed; the pre-tool guard blocks deleting them by pattern. `tests/helpers.py` now sets `sys.dont_write_bytecode`, and CI's fresh checkout has no caches, so CI reads every file | not applicable |
 | SBC-10: no test file under `scripts/tests` | three scripts | Layout N/A: this plugin keeps tests in `tests/`. Equivalent evidence: `tests/test_*.py` names each script, and `test_scripts_contract.py` checks every script | layout N/A |
 | SBC-12: no `install.py` at the repo root | all | Layout N/A: this repo installs as a Claude Code plugin. Equivalent evidence: an isolated plugin install proof on the release head, with the installed scripts run from an unrelated folder | layout N/A |
 | `--all` finds no skill at the repo root | repo | Layout N/A: the skills live under `skills/`, so the checker runs per skill folder | layout N/A |
-| Relative paths `../engagement-scope-gate/...` in ten skills (the standard rejects paths that leave a skill) | 10 skills | Load the gate skill instead; name only the skill's own files as `${CLAUDE_SKILL_DIR}/...` (SB-03) | open |
+| Relative paths `../engagement-scope-gate/...` in ten skills (the standard rejects paths that leave a skill) | 10 skills | Load the gate skill instead; name only the skill's own files as `${CLAUDE_SKILL_DIR}/...` (SB-03) | fixed |
 
 ## 8. Changes after the lock
 
-None yet.
+These were made on 2026-12-15, after the adversarial review and the completeness critic. Each closes a gap the critic found; none loosens a guardrail.
+
+1. **GR-07.**
+   - The evidence was in one skill only, and the wording differed across the five money skills. All five now carry one canonical line.
+   - The row now points at a repo-level test that checks that line in each of them.
+2. **Evidence anchors made specific.** MNY-03 is now `` `MNY-CURRENCY` (medium) ``, MNY-04 is `` `MNY-DUP-KEY` (high) ``, and INV-01 is the immutability sentence. The old anchors ("integer minor units", "idempotency", "credit note") appeared several times, so they would survive deleting the check.
+3. **Bundled rows split.**
+   - MNY-05, INV-05, PAY-05, REF-05 and QTA-04 now trace safe validation only.
+   - New rows trace each area's severity, fix and re-test: MNY-07 to 09, INV-07 to 09, PAY-07 to 09, REF-07 to 09, and QTA-06 to 08.
+   - Purpose and assets: OWN-07, MNY-06, INV-06, PAY-06, REF-06 and QTA-05. The five money skills now state both in the body, not only in the description.
+4. **SB-07 added.** The CI job `skill-build-standard` runs `skill-build-check.py`, from afel6/afel6-ai-engineering-skills at a pinned commit, on every skill. It runs every check except SBC-10 and SBC-12, which section 7 records as layout N/A.
+5. **Clarification of section 4's safe-validation rule.**
+   - A failing test in the owner's repo, on local test data, is tier 0 offline review and needs no scope file. 4.2 and 4.5 already allowed local tests; the ownership skill's local-test step is an addition to 4.1.
+   - The rule "only under engagement-scope-gate, test type `safe-validation` or `retest`" applies to anything run against a staging or live system.
+6. **Additions beyond section 4.** Each is passive, or stays inside the existing safety limits.
+   - **4.2:** `MNY-INTEGER` also flags amounts of 10^18 minor units or more, so a huge value is a finding, not a crash. Staging validation needs the owner to confirm the provider is mocked or stubbed.
+   - **4.3:**
+     - New checks `INV-INTEGER` and `INV-NUMBER`.
+     - A rendered marker (unescaped markup) is graded High.
+     - Before the marker invoice is created, the owner confirms in writing that staging calls no payment provider and no e-invoicing system.
+     - The re-test re-renders the same marker invoice. If it is gone, the owner creates a fresh test invoice, or the marker re-test is recorded as not run; the auditor makes no second write.
+     - The rounding wording is tightened back to "rounding is in minor units".
+   - **4.4:**
+     - New checks `PAY-ORPHAN` and `PAY-INTEGER`.
+     - Log extracts the owner provides are an added tier 0 asset (`log-review`), used only to confirm that no card data is logged.
+     - The bad-signature webhook is sent only when the handler makes no call to the provider, or staging stubs it.
+   - **4.5:** New checks `REF-INTEGER` and `REF-AMOUNT`. Approval thresholds are set per currency.
+   - **4.6:** New check `QTA-BAD-TIME`. The owner sets the test account's limit low or fills its counter, so only the one over-limit request is sent.

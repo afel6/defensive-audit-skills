@@ -1,12 +1,12 @@
 {
   "name": "defensive-audit-skills",
-  "version": "0.1.1",
-  "description": "Eleven defensive-only security audit skills: a written-scope gate first, passive read-only checks by default, safe non-destructive validation only when authorised, and a report, fix, re-test and close-out workflow.",
+  "version": "0.2.0",
+  "description": "Seventeen defensive-only security audit skills, including money, payment, refund, quota and ownership reviews: a written-scope gate first, passive read-only checks by default, safe non-destructive validation only when authorised, and a report, fix, re-test and close-out workflow.",
   "author": {
     "name": "Raouf"
   },
   "license": "Apache-2.0",
   "repository": "https://github.com/afel6/defensive-audit-skills",
   "homepage": "https://github.com/afel6/defensive-audit-skills#readme",
-  "keywords": ["security", "defensive", "audit", "scope", "appsec", "detection", "incident-response"]
+  "keywords": ["security", "defensive", "audit", "scope", "appsec", "detection", "incident-response", "payments", "refunds", "invoices", "quotas", "authorisation"]
 }

@@ -1,0 +1,5 @@
+name: "payment-integration-review"
+title: "Payment integration review"
+description: "Review an owned payment integration for amounts, confirmations or card data that can be wrong, forged or exposed - server-set amount and currency, webhook signature checks, event de-duplication, idempotent payment creation and fulfilment only after a confirmed success - and check the owner's export of orders, payments and webhook events. Use for checkout, webhook or payment-flow security reviews."
+category: "Security"
+include_in_prompt: true

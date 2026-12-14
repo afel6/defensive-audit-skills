@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 PASSIVE = frozenset({
     "config-review", "code-review", "dependency-review", "secret-scan", "iam-review",
-    "header-check", "tls-check", "dns-check", "surface-inventory", "log-review",
+    "header-check", "tls-check", "dns-check", "surface-inventory", "log-review", "data-review",
 })
 ACTIVE = frozenset({"safe-validation", "retest"})
 # Never allowed, whatever a scope file says: a scope listing one of these is invalid.
@@ -31,6 +31,21 @@ KINDS = {"domain": "domains", "ip": "ips", "repo": "repos", "cloud": "cloud_acco
 REPO_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 CLOUD_PREFIXES = ("aws:", "gcp:", "azure:")
 MAX_RATE = 10
+# Payment providers' own domains. An audit never tests third-party payment infrastructure, live or sandbox, so these
+# are refused as targets and as scope assets. The list is not complete; the rule holds for providers it does not name.
+PAYMENT_PROVIDER_DOMAINS = frozenset({
+    "stripe.com", "stripe.network", "paypal.com", "braintreegateway.com", "braintree-api.com", "adyen.com",
+    "adyenpayments.com", "checkout.com", "squareup.com", "squareupsandbox.com", "klarna.com", "mollie.com",
+    "razorpay.com", "paddle.com", "gocardless.com", "worldpay.com", "authorize.net", "2checkout.com", "payu.com",
+    "mercadopago.com", "sumup.com",
+})
+
+
+def is_payment_provider(host):
+    host = host.strip().lower().rstrip(".")
+    if host.startswith("*."):
+        host = host[2:]
+    return any(host == domain or host.endswith("." + domain) for domain in PAYMENT_PROVIDER_DOMAINS)
 
 
 class ScopeError(ValueError):
@@ -100,6 +115,9 @@ def load_scope(raw):
     assets = {kind: _strings(assets_raw.get(kind), f"assets.{kind}") for kind in KINDS.values()}
     if not any(assets.values()):
         raise ScopeError("assets lists nothing: name every domain, IP range, repo, cloud account or environment in scope")
+    providers = [entry for entry in assets["domains"] if is_payment_provider(entry)]
+    if providers:
+        raise ScopeError(f"assets list third-party payment infrastructure ({', '.join(providers)}): never a target")
     bad_ips = [entry for entry in assets["ips"] if not _is_ip(entry)]
     if bad_ips:
         raise ScopeError(f"not an IP address or range: {', '.join(bad_ips)}")
@@ -206,6 +224,8 @@ def check(scope, target, test, now):
     if kind == "invalid" or not value:
         return False, (f"OUT OF SCOPE: cannot read one plain host from {target!r} (no credentials, backslashes or "
                        f"spaces). Stop.")
+    if kind == "domain" and is_payment_provider(value):
+        return False, f"OUT OF SCOPE: {value} is third-party payment infrastructure; an audit never tests it. Stop."
     if any(_matches(kind, value, entry, exclusion=True) for entry in scope["exclusions"]):
         return False, f"OUT OF SCOPE: {value} is excluded in {scope['engagement_id']}. Stop."
     if not any(_matches(kind, value, entry) for entry in scope["assets"][KINDS[kind]]):
@@ -215,17 +235,66 @@ def check(scope, target, test, now):
     return True, f"IN SCOPE: {value} ({kind}) for {test} ({mode}{rate}) in {scope['engagement_id']}."
 
 
+def self_test():
+    """Built-in passing and failing cases; prints one summary line. Returns 0 when every case passes."""
+    raw = {
+        "engagement_id": "SELF-TEST",
+        "authorisation": {"granted_by": "Owner", "document": "AUTH-1", "signed_on": "2026-12-14",
+                          "asset_owner_confirmed": True},
+        "window": {"start": "2026-12-15T09:00:00Z", "end": "2026-12-15T17:00:00Z"},
+        "assets": {"domains": ["example.com", "*.staging.example.com"], "ips": ["203.0.113.0/28"]},
+        "exclusions": ["payments.staging.example.com"],
+        "allowed_tests": ["tls-check", "data-review", "safe-validation"],
+        "rate_limit_per_second": 1,
+    }
+    inside = datetime(2026, 12, 15, 10, tzinfo=timezone.utc)
+    scope = load_scope(raw)
+
+    def invalid(changes):
+        try:
+            load_scope({**raw, **changes})
+        except ScopeError:
+            return True
+        return False
+
+    cases = [
+        ("listed host passes", check(scope, "example.com", "tls-check", inside)[0]),
+        ("wildcard subdomain passes", check(scope, "api.staging.example.com", "tls-check", inside)[0]),
+        ("unlisted host stops", not check(scope, "other.test", "tls-check", inside)[0]),
+        ("excluded subdomain stops", not check(scope, "x.payments.staging.example.com", "tls-check", inside)[0]),
+        ("forbidden test stops", not check(scope, "example.com", "brute-force", inside)[0]),
+        ("test outside allowed_tests stops", not check(scope, "example.com", "header-check", inside)[0]),
+        ("outside the window stops", not check(scope, "example.com", "tls-check", inside.replace(hour=18))[0]),
+        ("payment provider stops", not check(scope, "api.stripe.com", "tls-check", inside)[0]),
+        ("credentials in a target stop", not check(scope, "https://u:p@example.com/", "tls-check", inside)[0]),
+        ("an IP range stops", not check(scope, "203.0.113.0/28", "tls-check", inside)[0]),
+        ("a scope listing denial of service is invalid", invalid({"allowed_tests": ["denial-of-service"]})),
+        ("a scope listing a payment provider is invalid", invalid({"assets": {"domains": ["paypal.com"]}})),
+        ("a scope with no authorisation is invalid", invalid({"authorisation": None})),
+    ]
+    failed = [name for name, ok in cases if not ok]
+    print(f"self-test: {len(cases) - len(failed)} of {len(cases)} cases passed"
+          + (f"; failed: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
 def main(argv=None):
     # Targets and host names can hold characters the console cannot encode (cp1252 on Windows); escape them, never crash.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Check a target and a test type against a written engagement scope.")
-    parser.add_argument("scope", help="path to scope.json")
+    parser.add_argument("scope", nargs="?", help="path to scope.json")
     parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>")
     parser.add_argument("--test", help="test type, for example tls-check or safe-validation")
     parser.add_argument("--validate", action="store_true", help="only check that the scope file is complete")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in cases and exit")
     args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if not args.scope:
+        print("INVALID ARGUMENTS: give the path to scope.json")
+        return 2
     try:
         with open(args.scope, encoding="utf-8-sig") as handle:
             scope = load_scope(json.load(handle))
