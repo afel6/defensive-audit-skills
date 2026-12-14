@@ -1,0 +1,66 @@
+---
+name: sigma-detection-authoring
+description: Write, validate and tune original Sigma detection rules for activity seen in the requester's own logs or triage - correct YAML structure, log source, selections and condition, MITRE ATT&CK tags, false-positive notes, and testing on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into a rule.
+license: Apache-2.0
+---
+
+# Sigma detection authoring
+
+## Before you start
+
+1. Follow the `engagement-scope-gate` skill first (its folder sits next to this one). Writing rules from logs the owner gave you is tier 0: record who owns the logs and that they asked. Deploying a rule to a live system is an owner-approved change, not a test.
+2. Test types this skill uses: `log-review` (tier 0).
+3. Pass evidence through `../engagement-scope-gate/scripts/redact.py` before writing it down, and tell the owner about any secret or personal data you see. Sample events in rules and tests must be synthetic or redacted.
+
+## Never
+
+- No denial of service, load or stress testing, high-volume fuzzing, brute force, password spraying or credential stuffing.
+- Never use, test or replay a credential, token, key or session found during the audit, not even to confirm it works. Report it and have the owner rotate it.
+- No data exfiltration: read the minimum needed to prove a finding, copy nothing out, keep evidence redacted.
+- No persistence, backdoors, new accounts or lateral movement. No change to a system except an owner-approved fix or containment step, logged with who approved it.
+- No exploit code, payloads or evasion techniques. A proof of concept is only the smallest non-destructive step that confirms a finding on an owned, in-scope system.
+- Stop on impact: errors, slowdowns, lockouts, alerts or anything unexpected means stop all testing, tell the owner's contact, and record it.
+- In this skill also: never generate attack activity on real systems to test a rule. Test with logs and synthetic events.
+
+## Workflow
+
+1. **Start from evidence.** Begin with a behaviour seen in triage or an incident, and the exact log source and fields that record it.
+2. **Write the rule** to the Sigma specification (https://github.com/SigmaHQ/sigma-specification):
+   - `title`, `id` (a new UUID), `status: experimental`, `description`, `author`, `date`.
+   - `logsource` (product, category, service).
+   - `detection` with named selections, filters and a `condition`.
+   - `falsepositives`, `level`, and `tags` (`attack.<tactic>`, `attack.tNNNN`). Check technique IDs at https://attack.mitre.org/.
+3. **Write your own rules.** Rules in the SigmaHQ rule repository are under the Detection Rule License 1.1. Do not paste them into this work. If the owner adapts one, it keeps its author and link as that licence requires.
+4. **Validate.** When sigma-cli (https://github.com/SigmaHQ/sigma-cli, LGPL-2.1, user-installed) is available, run `sigma check <rule.yml>`. Without it, check the YAML and the field names by hand.
+5. **Test.**
+   - On the owner's benign logs: expect no matches, or only known ones.
+   - On synthetic events that mimic the behaviour: expect a match.
+6. **Tune.** Add filters for known-good sources, each with a comment saying why, and list the false positives that remain.
+
+Example of an original rule:
+
+```yaml
+title: Windows Security Event Log Cleared
+id: 00000000-0000-4000-8000-000000000000  # replace with a new UUID
+status: experimental
+description: Detects clearing of the Windows Security event log, which can hide earlier activity.
+author: your name
+date: 2026-12-15
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 1102
+  condition: selection
+falsepositives:
+  - Planned log maintenance by administrators
+level: high
+tags:
+  - attack.defense-evasion
+  - attack.t1070.001
+```
+
+## Report
+
+Record each rule in `../engagement-scope-gate/references/report-template.md` as a finding-and-fix pair: the behaviour it detects, the log source, test results on benign and synthetic data, known false positives and deployment status. Then close out as the gate skill says.

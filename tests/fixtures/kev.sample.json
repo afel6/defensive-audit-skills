@@ -1,0 +1,47 @@
+{
+  "title": "Synthetic KEV-shaped test fixture (not CISA data; every CVE ID here is fictional)",
+  "catalogVersion": "2099.01.10",
+  "dateReleased": "2099-01-10T12:00:00.000Z",
+  "count": 3,
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2099-0003",
+      "vendorProject": "ExampleVendor",
+      "product": "Widget",
+      "vulnerabilityName": "Fictional Widget issue",
+      "dateAdded": "2099-01-05",
+      "shortDescription": "Fictional entry for tests.",
+      "requiredAction": "Apply updates per vendor instructions.",
+      "dueDate": "2099-03-01",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": []
+    },
+    {
+      "cveID": "CVE-2099-0002",
+      "vendorProject": "ExampleVendor",
+      "product": "Gadget",
+      "vulnerabilityName": "Fictional Gadget issue",
+      "dateAdded": "2099-01-04",
+      "shortDescription": "Fictional entry for tests.",
+      "requiredAction": "Apply updates per vendor instructions.",
+      "dueDate": "2099-01-15",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": []
+    },
+    {
+      "cveID": "CVE-2099-0001",
+      "vendorProject": "ExampleVendor",
+      "product": "Gizmo",
+      "vulnerabilityName": "Fictional Gizmo issue",
+      "dateAdded": "2099-01-03",
+      "shortDescription": "Fictional entry for tests.",
+      "requiredAction": "Apply updates per vendor instructions.",
+      "dueDate": "2099-02-01",
+      "knownRansomwareCampaignUse": "Known",
+      "notes": "",
+      "cwes": []
+    }
+  ]
+}

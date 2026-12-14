@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "defensive-audit-skills",
+  "description": "Defensive-only security audit skills for Claude Code, scope-gated and passive by default",
+  "owner": {
+    "name": "Raouf"
+  },
+  "plugins": [
+    {
+      "name": "defensive-audit-skills",
+      "description": "Eleven defensive-only security audit skills: a written-scope gate first, passive read-only checks by default, safe non-destructive validation only when authorised, and a report, fix, re-test and close-out workflow.",
+      "source": "./",
+      "category": "security"
+    }
+  ]
+}

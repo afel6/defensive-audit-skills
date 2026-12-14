@@ -1,0 +1,12 @@
+{
+  "name": "defensive-audit-skills",
+  "version": "0.1.0",
+  "description": "Eleven defensive-only security audit skills: a written-scope gate first, passive read-only checks by default, safe non-destructive validation only when authorised, and a report, fix, re-test and close-out workflow.",
+  "author": {
+    "name": "Raouf"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/afel6/defensive-audit-skills",
+  "homepage": "https://github.com/afel6/defensive-audit-skills#readme",
+  "keywords": ["security", "defensive", "audit", "scope", "appsec", "detection", "incident-response"]
+}
