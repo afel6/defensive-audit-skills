@@ -1,0 +1,5 @@
+name: "alert-and-auth-log-triage"
+title: "Alert and authentication log triage"
+description: "Triage security alerts and authentication logs the requester provides - build a timeline, spot brute force, password spraying, MFA fatigue, impossible travel and suspicious successful sign-ins, map behaviour to MITRE ATT&CK technique IDs, and give a verdict with next steps. Use for SOC alert triage, sign-in log reviews and questions about whether a login is suspicious."
+category: "Security"
+include_in_prompt: true

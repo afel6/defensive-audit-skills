@@ -1,0 +1,5 @@
+name: "cloud-iac-posture-review"
+title: "Cloud and IaC posture review"
+description: "Read-only review of cloud and infrastructure-as-code configuration the requester owns - Terraform, CloudFormation, Kubernetes manifests and Helm charts, or a live account through a read-only role. Finds public storage, open admin ports, missing encryption and logging, risky container settings and secrets in config. Use for IaC security reviews and cloud posture checks."
+category: "Security"
+include_in_prompt: true

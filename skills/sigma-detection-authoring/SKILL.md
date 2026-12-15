@@ -1,6 +1,6 @@
 ---
 name: sigma-detection-authoring
-description: Write, validate and tune original Sigma detection rules for activity seen in the requester's own logs or triage - correct YAML structure, log source, selections and condition, MITRE ATT&CK tags, false-positive notes, and testing on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into a rule.
+description: Write, validate and tune original Sigma detection rules for activity in the requester's own logs - YAML structure, log source, selections, condition, ATT&CK tags, false-positive notes, and tests on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into one.
 license: Apache-2.0
 ---
 
@@ -8,17 +8,18 @@ license: Apache-2.0
 
 ## Before you start
 
-1. Follow the `engagement-scope-gate` skill first (its folder sits next to this one). Writing rules from logs the owner gave you is tier 0: record who owns the logs and that they asked. Deploying a rule to a live system is an owner-approved change, not a test.
-2. Test types this skill uses: `log-review` (tier 0).
-3. Pass evidence through `../engagement-scope-gate/scripts/redact.py` before writing it down, and tell the owner about any secret or personal data you see. Sample events in rules and tests must be synthetic or redacted.
+1. Load the `engagement-scope-gate` skill first and follow it. It checks the owner's written scope and holds the scope check, the redactor and the report template. If it is not installed, stop: this skill does not run without it.
+2. Test type: `log-review` (tier 0) on logs the owner gave you. Deploying a rule to a live system is an owner-approved change, not a test.
+3. Pass all evidence through the gate's redactor before you write it down, and tell the owner about any secret, personal data or financial data you see. Sample events in rules and tests must be synthetic or redacted.
 
 ## Never
 
 - No denial of service, load or stress testing, high-volume fuzzing, brute force, password spraying or credential stuffing.
 - Never use, test or replay a credential, token, key or session found during the audit, not even to confirm it works. Report it and have the owner rotate it.
-- No data exfiltration: read the minimum needed to prove a finding, copy nothing out, keep evidence redacted.
+- No data exfiltration: read the minimum needed to prove a finding, copy nothing out, and keep evidence redacted, including secrets, personal data and financial data such as card numbers and bank accounts.
 - No persistence, backdoors, new accounts or lateral movement. No change to a system except an owner-approved fix or containment step, logged with who approved it.
 - No exploit code, payloads or evasion techniques. A proof of concept is only the smallest non-destructive step that confirms a finding on an owned, in-scope system.
+- No social engineering: no phishing, pretexting or contacting people to get access or information.
 - Stop on impact: errors, slowdowns, lockouts, alerts or anything unexpected means stop all testing, tell the owner's contact, and record it.
 - In this skill also: never generate attack activity on real systems to test a rule. Test with logs and synthetic events.
 
@@ -63,4 +64,4 @@ tags:
 
 ## Report
 
-Record each rule in `../engagement-scope-gate/references/report-template.md` as a finding-and-fix pair: the behaviour it detects, the log source, test results on benign and synthetic data, known false positives and deployment status. Then close out as the gate skill says.
+Record each rule in the report template in the `engagement-scope-gate` skill as a finding-and-fix pair: the behaviour it detects, the log source, test results on benign and synthetic data, known false positives and deployment status. Then close out as the gate skill says.

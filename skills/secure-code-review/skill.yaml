@@ -1,0 +1,5 @@
+name: "secure-code-review"
+title: "Secure code review"
+description: "Read-only security review of source code the requester owns - trust boundaries, authentication and sessions, access control, injection, SSRF, deserialization, XSS, secrets, crypto and error handling - with findings mapped to OWASP ASVS 5.0.0 requirement IDs. Use for a security code review, a pre-release security check or a pull request's security pass."
+category: "Security"
+include_in_prompt: true

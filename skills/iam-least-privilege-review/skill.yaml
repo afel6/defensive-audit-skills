@@ -1,0 +1,5 @@
+name: "iam-least-privilege-review"
+title: "IAM least-privilege review"
+description: "Read-only review of identity and access permissions the requester owns - cloud IAM policies and roles, service accounts, access keys, cross-account and CI trust, and source-control organisation permissions. Finds wildcard grants, privilege-escalation paths, stale keys and missing MFA, and drafts least-privilege fixes. Use for IAM audits, permission reviews and access recertification."
+category: "Security"
+include_in_prompt: true

@@ -1,6 +1,6 @@
 ---
 name: alert-and-auth-log-triage
-description: Triage security alerts and authentication logs the requester provides - build a timeline, spot brute force, password spraying, MFA fatigue, impossible travel and suspicious successful sign-ins, map behaviour to MITRE ATT&CK technique IDs, and give a verdict with next steps. Use for SOC alert triage, sign-in log reviews and questions like "is this login suspicious".
+description: Triage security alerts and authentication logs the requester provides - build a timeline, spot brute force, password spraying, MFA fatigue, impossible travel and suspicious successful sign-ins, map behaviour to MITRE ATT&CK technique IDs, and give a verdict with next steps. Use for SOC alert triage, sign-in log reviews and questions about whether a login is suspicious.
 license: Apache-2.0
 ---
 
@@ -8,18 +8,18 @@ license: Apache-2.0
 
 ## Before you start
 
-1. Follow the `engagement-scope-gate` skill first (its folder sits next to this one). Logs and alerts the owner gave you in this session are tier 0: record who owns them and that they asked. Querying a live logging system needs the scope check, and goes ahead only on exit 0:
-   `python ../engagement-scope-gate/scripts/scope_check.py scope.json --target <asset> --test log-review`
-2. Test types this skill uses: `log-review` (tier 0).
-3. Pass evidence through `../engagement-scope-gate/scripts/redact.py` before writing it down, and tell the owner about any secret or personal data you see. Usernames, IP addresses and locations are personal data: keep only what the verdict needs.
+1. Load the `engagement-scope-gate` skill first and follow it. It checks the owner's written scope and holds the scope check, the redactor and the report template. If it is not installed, stop: this skill does not run without it.
+2. Test type: `log-review` (tier 0) on logs and alerts the owner gave you. Querying a live logging system needs the gate's scope check first.
+3. Pass all evidence through the gate's redactor before you write it down, and tell the owner about any secret, personal data or financial data you see. Usernames, IP addresses and locations are personal data: keep only what the verdict needs.
 
 ## Never
 
 - No denial of service, load or stress testing, high-volume fuzzing, brute force, password spraying or credential stuffing.
 - Never use, test or replay a credential, token, key or session found during the audit, not even to confirm it works. Report it and have the owner rotate it.
-- No data exfiltration: read the minimum needed to prove a finding, copy nothing out, keep evidence redacted.
+- No data exfiltration: read the minimum needed to prove a finding, copy nothing out, and keep evidence redacted, including secrets, personal data and financial data such as card numbers and bank accounts.
 - No persistence, backdoors, new accounts or lateral movement. No change to a system except an owner-approved fix or containment step, logged with who approved it.
 - No exploit code, payloads or evasion techniques. A proof of concept is only the smallest non-destructive step that confirms a finding on an owned, in-scope system.
+- No social engineering: no phishing, pretexting or contacting people to get access or information.
 - Stop on impact: errors, slowdowns, lockouts, alerts or anything unexpected means stop all testing, tell the owner's contact, and record it.
 
 ## Workflow
@@ -37,4 +37,4 @@ license: Apache-2.0
 
 ## Report
 
-Write findings into `../engagement-scope-gate/references/report-template.md`, highest severity first, each with verdict, timeline excerpt (redacted), affected accounts or hosts, technique IDs and recommended action. Then close out as the gate skill says.
+Write findings into the report template in the `engagement-scope-gate` skill, highest severity first, each with verdict, timeline excerpt (redacted), affected accounts or hosts, technique IDs and recommended action. Then close out as the gate skill says.

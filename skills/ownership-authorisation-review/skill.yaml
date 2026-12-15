@@ -1,0 +1,5 @@
+name: "ownership-authorisation-review"
+title: "Ownership and authorisation review"
+description: "Read-only review of who can read, change or delete each resource in an owned application - object checks by ID, tenant-scoped queries, server-side role and admin guards, ownership taken from the client and ownership transfer - plus one read-only two-account check on staging. Use for IDOR, broken object level authorization, cross-tenant or multi-tenant isolation and access-control reviews."
+category: "Security"
+include_in_prompt: true

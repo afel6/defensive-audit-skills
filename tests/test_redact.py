@@ -110,7 +110,71 @@ class Redact(unittest.TestCase):
             self.assertEqual(sum(counts.values()), 1, sample)
 
 
+class Financial(unittest.TestCase):
+    # Test values are built at run time; 4111... is a published test card number, GB82 WEST... the IBAN format's own example.
+    CARD = "4111" + "1111" * 3
+    IBAN = "GB82" + "WEST" + "12345698765432"
+
+    def test_cards_and_ibans_are_masked(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        dashed = "-".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        iban_spaced = " ".join(self.IBAN[i:i + 4] for i in range(0, len(self.IBAN), 4))
+        for sample, kind in ((self.CARD, "card-number"), (spaced, "card-number"), (dashed, "card-number"),
+                             (self.IBAN, "iban"), (iban_spaced, "iban")):
+            text, counts = rd.redact(f"pay {sample} now")
+            self.assertEqual(counts[kind], 1, sample)
+            self.assertNotIn(sample, text)
+            self.assertTrue(text.startswith("pay [REDACTED:") and text.endswith(" now"), text)
+
+    def test_numbers_that_fail_the_checks_are_kept(self):
+        for sample in ("4111 1111 1111 1112", "0000 0000 0000 0000", "GB00 WEST 1234 5698 7654 32", "123456789012"):
+            text, counts = rd.redact(f"ref {sample}")
+            self.assertEqual(sum(counts.values()), 0, sample)
+            self.assertEqual(text, f"ref {sample}")
+
+    def test_cards_after_numbers_letters_and_dashes_are_found(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        for sample in (f"qty 2 {self.CARD}", f"12345 {self.CARD}", f"ref-{self.CARD}", f"2026 {spaced}",
+                       f"{self.CARD} {self.CARD}", f"order 7-{spaced}-99"):
+            text, counts = rd.redact(sample)
+            self.assertNotIn(self.CARD, text.replace(" ", "").replace("-", ""), sample)
+            self.assertGreaterEqual(counts["card-number"], 1, sample)
+        self.assertEqual(rd.redact(f"{self.CARD} {self.CARD}")[1]["card-number"], 2)
+        code, _, _ = run(REDACT, "--check", stdin=f"qty 2 {self.CARD}\n")
+        self.assertEqual(code, 1, "--check must not clear a report that holds a card number")
+
+    def test_a_card_after_a_long_run_of_numbers_is_masked_whole(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        for lead in ("55 " * 35, "12 " * 33, "1 " * 200, "4111 " * 30):
+            sample = f"{lead}{spaced} end"
+            text, counts = rd.redact(sample)
+            self.assertGreaterEqual(counts["card-number"], 1, lead[:8])
+            self.assertNotIn("1111 1111 1111", text, f"card digits left visible after {lead[:8]!r}")
+            self.assertTrue(text.endswith(" end"))
+            self.assertEqual(run(REDACT, "--check", stdin=sample)[0], 1, f"--check cleared a card after {lead[:8]!r}")
+
+    def test_valid_numbers_next_to_other_text_are_still_found(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        text, counts = rd.redact(f"{spaced} 123 exp 12/27")
+        self.assertEqual(counts["card-number"], 1)
+        self.assertIn(" 123 exp 12/27", text)
+        iban_spaced = " ".join(self.IBAN[i:i + 4] for i in range(0, len(self.IBAN), 4))
+        text, counts = rd.redact(f"IBAN {iban_spaced} BIC NWBKGB2L")
+        self.assertEqual(counts["iban"], 1)
+        self.assertIn("BIC NWBKGB2L", text)
+
+
 class Cli(unittest.TestCase):
+    def test_fails_closed_on_empty_or_unreadable_input(self):
+        self.assertEqual(run(REDACT, stdin="")[0], 2)
+        self.assertEqual(run(REDACT, "--check", stdin="   \n")[0], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            garbage = Path(tmp) / "garbage.bin"
+            garbage.write_bytes(b"\x80\x81 not text")
+            code, _, err = run(REDACT, "--check", garbage)
+            self.assertEqual(code, 2)
+            self.assertIn("cannot read the input as text", err)
+
     def test_stdin_and_check(self):
         code, out, err = run(REDACT, stdin="key " + FAKE["aws-access-key-id"])
         self.assertEqual(code, 0)

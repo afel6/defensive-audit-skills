@@ -1,0 +1,5 @@
+name: "incident-containment"
+title: "Incident containment"
+description: "Guide the response to a suspected or confirmed security incident on systems the requester owns - confirm and classify, preserve evidence first, propose owner-approved containment steps, then eradication, recovery and lessons learned, following NIST SP 800-61 Rev. 3. Use when an incident is suspected or confirmed, or for incident response planning."
+category: "Security"
+include_in_prompt: true

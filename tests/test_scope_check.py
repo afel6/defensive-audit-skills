@@ -108,6 +108,15 @@ class Classify(unittest.TestCase):
             self.assertEqual(sc.classify(target), expected, target)
 
 
+    def test_data_review_is_passive(self):
+        self.assertIn("data-review", sc.PASSIVE)
+        self.assertNotIn("data-review", sc.ACTIVE)
+        loaded = scope(allowed_tests=["data-review"], rate_limit_per_second=None)
+        allowed, message = sc.check(loaded, "env:staging", "data-review", INSIDE)
+        self.assertTrue(allowed)
+        self.assertIn("passive, read-only", message)
+
+
 class Check(unittest.TestCase):
     def setUp(self):
         self.scope = scope()
@@ -174,6 +183,19 @@ class Hardening(unittest.TestCase):
         self.assertFalse(sc.check(self.scope, "api.payments.staging.example.com", "tls-check", INSIDE)[0])
         self.assertTrue(sc.check(self.scope, "notpayments.staging.example.com", "tls-check", INSIDE)[0])
 
+    def test_payment_providers_are_never_targets(self):
+        for target in ("api.stripe.com", "https://www.paypal.com/x", "checkout.com", "API.Adyen.com."):
+            allowed, message = sc.check(self.scope, target, "tls-check", INSIDE)
+            self.assertFalse(allowed, target)
+            self.assertIn("third-party payment infrastructure", message)
+        raw = copy.deepcopy(RAW)
+        raw["assets"]["domains"] = ["example.com", "*.stripe.com"]
+        with self.assertRaises(sc.ScopeError) as caught:
+            sc.load_scope(raw)
+        self.assertIn("third-party payment infrastructure", str(caught.exception))
+        self.assertTrue(sc.check(self.scope, "mycheckout.example.com.", "tls-check", INSIDE)[0] is False)
+        self.assertFalse(sc.is_payment_provider("notstripe.com"))
+
     def test_window_end_is_inclusive(self):
         self.assertTrue(sc.check(self.scope, "example.com", "tls-check", datetime(2026, 12, 15, 17, 0, tzinfo=timezone.utc))[0])
 
@@ -237,6 +259,7 @@ class Cli(unittest.TestCase):
             code, out, _ = run(SCOPE_CHECK, write_scope(tmp, {**RAW, "allowed_tests": ["denial-of-service"]}), "--validate")
             self.assertEqual(code, 2)
             self.assertIn("never allowed", out)
+            self.assertNotIn("cannot read", out, "a scope problem must report its own reason, not a read error")
             self.assertEqual(run(SCOPE_CHECK, Path(tmp) / "missing.json", "--validate")[0], 2)
 
 

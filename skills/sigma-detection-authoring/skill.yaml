@@ -1,0 +1,5 @@
+name: "sigma-detection-authoring"
+title: "Sigma detection authoring"
+description: "Write, validate and tune original Sigma detection rules for activity in the requester's own logs - YAML structure, log source, selections, condition, ATT&CK tags, false-positive notes, and tests on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into one."
+category: "Security"
+include_in_prompt: true

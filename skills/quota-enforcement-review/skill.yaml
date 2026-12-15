@@ -1,0 +1,5 @@
+name: "quota-enforcement-review"
+title: "Quota enforcement review"
+description: "Read-only review of usage quotas on systems the requester owns - limits enforced on the server per tenant or key, atomic counters, window semantics, every path covered, fail-closed enforcement and metering that matches billing - plus an offline check of the owner's usage export against its limits. Use for quota, usage limit, rate limit, metering, overage or usage-billing audits."
+category: "Security"
+include_in_prompt: true

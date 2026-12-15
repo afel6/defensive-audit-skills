@@ -1,0 +1,5 @@
+name: "invoice-integrity-review"
+title: "Invoice integrity review"
+description: "Read-only integrity review of an owner's invoicing code, templates and JSON invoice export - unique numbering with gaps flagged, line and total arithmetic in integer minor units, currency consistency, credit notes instead of negative invoices, immutability after issue and escaped output. Use for invoice audits, billing integrity checks, or reviewing invoice numbering, totals, tax or credit notes."
+category: "Security"
+include_in_prompt: true
