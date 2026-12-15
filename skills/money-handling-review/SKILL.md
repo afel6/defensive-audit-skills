@@ -49,7 +49,7 @@ license: Apache-2.0
 
    Exit 0: no findings. Exit 1: findings. Exit 2: the export is missing, empty, not UTF-8, not JSON or not that shape; ask the owner for a fresh export.
 3. **Safe validation.** Only for a finding that passive evidence cannot settle, and only the smallest step that confirms it:
-   - First choice, tier 0: a failing unit or integration test in the owner's repo on local test data, for example one that shows a float rounding loss, or two balance updates in one test where one is lost. It becomes the regression test for the fix.
+   - First choice, tier 0: a failing unit or integration test in the owner's repo on local test data, with the payment provider stubbed and no provider keys or network, for example one that shows a float rounding loss, or two balance updates in one test where one is lost. It becomes the regression test for the fix.
    - Otherwise, tier 2 only: on the owner's staging system with the owner's test accounts, after the gate's scope check for `safe-validation` on that exact target, one request at a time, and only after the owner confirms that staging's payment provider is mocked or stubbed, so no request reaches a provider. If staging is wired to a provider's sandbox or test mode, use a test in the owner's repo instead.
    - Never move real money, never on production, and never through a payment provider: the owner runs any provider test-mode flow themselves.
 4. **Severity.**
@@ -63,7 +63,7 @@ license: Apache-2.0
    - CWE-362: Concurrent Execution using Shared Resource with Improper Synchronization (https://cwe.mitre.org/data/definitions/362.html)
    - CWE-837: Improper Enforcement of a Single, Unique Action (https://cwe.mitre.org/data/definitions/837.html)
 5. **Fix.** Store amounts as integer minor units or a decimal type and round in one function. Make each balance update atomic: one conditional update such as `UPDATE ... SET balance = balance + :delta WHERE id = :id AND balance + :delta >= 0` that checks one row changed, or a transaction that locks the row (`SELECT ... FOR UPDATE`), or serializable isolation with retry. A transaction alone around a read-then-write still loses updates. Store idempotency keys under a unique constraint, and keep entries append-only with reversing entries for corrections. Draft the patch as a pull request for the owner, with the test from step 3.
-6. **Re-test.** Run the step 2 command on a fresh export, and run the owner's regression tests. A re-test on staging needs the gate's scope check for `retest` first, and the same confirmation that staging's payment provider is mocked or stubbed. Record pass or fail per finding.
+6. **Re-test.** Run the step 2 command on a fresh export, and run only the owner's regression tests that stub the payment provider and need no provider keys or network; the owner runs any suite that calls a provider's test mode. A re-test on staging needs the gate's scope check for `retest` first, and the same confirmation that staging's payment provider is mocked or stubbed. Record pass or fail per finding.
 
 ## Report
 

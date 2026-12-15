@@ -43,6 +43,22 @@ class Contract(unittest.TestCase):
                         self.assertEqual(code, 2, f"{script.name} on {label}: exit {code}")
                         self.assertNotIn("Traceback", err, f"{script.name} crashes on {label}")
 
+    def test_deep_and_oversized_json_never_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deep = Path(tmp) / "deep.json"
+            deep.write_text("[" * 100000, encoding="utf-8")
+            big = Path(tmp) / "big.json"
+            big.write_text('{"x": ' + "9" * 5000 + "}", encoding="utf-8")
+            for script in SCRIPTS:
+                if script.name == "redact.py":  # reads text, not JSON
+                    continue
+                for label, target in (("deep JSON", deep), ("a 5000-digit number", big)):
+                    with self.subTest(script=script.name, input=label):
+                        code, out, err = run(script, *path_args(script, target))
+                        self.assertIn(code, (1, 2), f"{script.name} on {label}: exit {code}")
+                        self.assertNotIn("Traceback", err)
+                        self.assertNotIn("set_int_max_str_digits", out + err)
+
     def test_every_script_uses_only_the_standard_library_and_explicit_encodings(self):
         for script in SCRIPTS:
             text = script.read_text(encoding="utf-8")

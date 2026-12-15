@@ -19,7 +19,8 @@ Checks:
   PAY-CURRENCY           HIGH    a succeeded payment's currency differs from its order's
   PAY-UNPAID-FULFILMENT  HIGH    an order fulfilled with no succeeded payment
   PAY-ORPHAN             MEDIUM  a payment for an order the export does not hold
-  PAY-INTEGER            HIGH    an amount that is not an integer (a float, a string, a bool or missing)
+  PAY-INTEGER            HIGH    an amount that is not an integer (a float, a string, a bool or missing) or is out
+                                 of range (10^18 minor units or more); its order's total is not compared
 Control characters and line separators in export values are escaped (\\x0a, \\u2028), so no value can forge a line.
 
 Usage:
@@ -39,14 +40,31 @@ SEVERITY = {"PAY-DUP-EVENT": "HIGH", "PAY-AMOUNT": "HIGH", "PAY-CURRENCY": "HIGH
 RANK = ("CRITICAL", "HIGH", "MEDIUM")
 # Everything str.splitlines() breaks on, and other controls: C0, DEL, C1, and the line and paragraph separators.
 CONTROL = {c: f"\\x{c:02x}" for c in (*range(32), *range(127, 160))} | {0x2028: "\\u2028", 0x2029: "\\u2029"}
+LIMIT = 10**18  # an integer of 10^18 or more is out of range: never summed, compared or turned into text
+
+
+class Huge:
+    """A JSON integer literal of more than 18 digits, kept as its text so it is never converted to an int."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def __str__(self):
+        return self.text
+
+    __repr__ = __str__  # a huge literal inside a list amount shows as its digits, not an object address
+
+
+def parse_int(text):
+    return Huge(text) if len(text.lstrip("-")) > 18 else int(text)
 
 
 def is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) < LIMIT
 
 
-def is_key(value):
-    return isinstance(value, str) or is_int(value)
+def is_key(value):  # ids compare as text, so a huge integer id is its digits
+    return isinstance(value, (str, Huge)) or is_int(value)
 
 
 def same_currency(a, b):
@@ -61,7 +79,7 @@ FIELDS = {
                  "status": (lambda v: isinstance(v, str), "a string"),
                  "currency": (lambda v: isinstance(v, str), "a string")},
     "events": {"id": (is_key, "a string or integer id"),
-               "times_processed": (lambda v: is_int(v) and v >= 0, "a count of zero or more")},
+               "times_processed": (lambda v: is_int(v) and v >= 0, "a count of zero or more, under 10^18")},
 }
 
 
@@ -104,7 +122,7 @@ def read_export(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        return json.loads(text)
+        return json.loads(text, parse_int=parse_int)
     except json.JSONDecodeError as err:
         raise ValueError(f"{path} is not valid JSON (line {err.lineno}, column {err.colno})") from None
     except (ValueError, RecursionError) as err:
@@ -120,7 +138,9 @@ def check(data):
         findings.append({"severity": SEVERITY[check_id], "check": check_id,
                          "record": str(record).translate(CONTROL), "message": message.translate(CONTROL)})
 
-    def not_integer(what, value):
+    def not_integer(what, value):  # never repr() an out-of-range int: Python refuses one of over 4300 digits
+        if isinstance(value, (Huge, int)) and not isinstance(value, bool):
+            return f"{what} amount is out of range (10^18 minor units or more)"
         return f"{what} amount {repr(value)[:40]} is not an integer in minor units"
 
     orders = {str(order["id"]): order for order in data["orders"]}  # validate() made the ids unique
@@ -143,8 +163,8 @@ def check(data):
         pays = captured.get(key, [])
         if order["fulfilled"] and not pays:
             add("PAY-UNPAID-FULFILMENT", order["id"], "order fulfilled with no succeeded payment")
-        # Sum per order, so a split payment that adds up is clean and a second charge is not. A non-integer amount
-        # is already PAY-INTEGER, so that order's total is not compared.
+        # Sum per order, so a split payment that adds up is clean and a second charge is not. A non-integer or
+        # out-of-range amount is already PAY-INTEGER, so that order's total is not compared.
         same = [pay for pay in pays if same_currency(pay["currency"], order["currency"])]
         if same and is_int(order.get("amount")) and all(is_int(pay.get("amount")) for pay in same):
             total = sum(pay["amount"] for pay in same)
@@ -189,7 +209,8 @@ def self_test():
         return False
 
     event = {"id": "e1", "times_processed": 1}
-    odd = hits(orders=[order("o1", 1.5, True)], payments=[pay("p1", "o1", "100"), pay("p2", "o1", True)])
+    huge = json.loads("9" * 5000, parse_int=parse_int)  # through the parser, as read_export() reads it
+    odd =hits(orders=[order("o1", 1.5, True)], payments=[pay("p1", "o1", "100"), pay("p2", "o1", True)])
     cases = [
         ("a clean export has no findings", hits() == set()),
         ("an event processed in two rows is a duplicate", ("PAY-DUP-EVENT", "e1") in hits(events=[event, event])),
@@ -212,6 +233,9 @@ def self_test():
         ("a payment for an unknown order is an orphan",
          ("PAY-ORPHAN", "p9") in hits(payments=[pay("p1", "o1"), pay("p9", "o9")])),
         ("float, string and bool amounts are not integers", {("PAY-INTEGER", r) for r in ("o1", "p1", "p2")} <= odd),
+        ("an amount of 10^18 or more, or of over 18 digits, is out of range and not summed",
+         hits(payments=[pay("p1", "o1", 10**18)]) == hits(payments=[pay("p1", "o1", huge)]) == {("PAY-INTEGER", "p1")}
+         and hits(payments=[pay("p1", "o1", 10**18 - 1)]) == {("PAY-AMOUNT", "p1")}),
         ("a wrong shape or a repeated order id is rejected",
          all(rejected(d) for d in ([], {}, {**clean, "events": {}}, {**clean, "orders": [{"id": "o1"}]},
                                    {**clean, "orders": [order("o1"), order("o1")]}))),
@@ -242,7 +266,7 @@ def main(argv=None):
     try:
         findings = check(read_export(args.export))
     except ValueError as err:  # json.JSONDecodeError and UnicodeDecodeError are ValueErrors too
-        print(f"error: {err}", file=sys.stderr)
+        print(f"error: {str(err).translate(CONTROL)}", file=sys.stderr)  # a path can hold a line break too
         return 2
     total = counts(findings)
     if args.json:

@@ -150,7 +150,7 @@ class Skills(unittest.TestCase):
         for name in sorted(MONEY_SKILLS | {"ownership-authorisation-review"}):
             head = frontmatter(skill_text(name))[1].split("## Before you start", 1)[0]
             self.assertIn("**Assets.**", head, name)
-        for name in sorted(MONEY_SKILLS):
+        for name in sorted(MONEY_SKILLS | {"ownership-authorisation-review"}):
             self.assertIn("**Purpose.**", frontmatter(skill_text(name))[1].split("## Before you start", 1)[0], name)
 
     def test_bundled_paths_use_the_skill_dir(self):

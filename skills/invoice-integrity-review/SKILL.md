@@ -46,8 +46,8 @@ license: Apache-2.0
    - `INV-LINE-MATH` (High): a line total more than half a minor unit away from quantity times unit price. A total rounded to the nearest whole minor unit passes, half-up or half-even;
    - `INV-SUBTOTAL` (High): line totals that do not add up to the subtotal;
    - `INV-TOTAL` (High): a subtotal plus tax that is not the total;
-   - `INV-INTEGER` (High): a line total, subtotal, tax or total that is a float, a string, a bool or missing;
-   - `INV-NUMBER` (High): a quantity or unit price that is missing, a bool, not finite, or a string that is not a plain decimal; that line's arithmetic is not checked;
+   - `INV-INTEGER` (High): a line total, subtotal, tax or total that is a float, a string, a bool or missing, or out of range (10^18 minor units or more either way); an out-of-range value is left out of every sum and comparison;
+   - `INV-NUMBER` (High): a quantity or unit price that is missing, a bool, not finite, out of range (10^18 or more either way), or a string that is not a plain decimal; that line's arithmetic is not checked;
    - `INV-CURRENCY` (Medium): a currency that is not three uppercase letters, or a line currency that differs from the invoice's. It checks the format only, not membership of ISO 4217 (https://www.iso.org/standard/64758.html);
    - `INV-NEGATIVE` (Medium): an invoice, not a credit note, with a negative total.
 

@@ -18,14 +18,17 @@ Checks:
   REF-DUP       HIGH      a refund ID or idempotency key used more than once
   REF-APPROVAL  MEDIUM    a refund over the approval_threshold for its currency with no approved_by (currencies the
                           threshold does not list are not checked)
-  REF-INTEGER   HIGH      an amount or captured value that is not an integer (float, string, boolean, missing)
+  REF-INTEGER   HIGH      an amount or captured value that is not an integer (float, string, boolean, missing), or
+                          an amount, captured value or approval_threshold limit of 10^18 minor units or more (out of
+                          range: left out of every sum and comparison, and that currency's approval is not checked)
   REF-AMOUNT    HIGH      a refund amount of zero or less (never summed, so it cannot offset other refunds)
 
 Usage:
   python refund_check.py export.json [--json]
   python refund_check.py --self-test
 Exit 0: no findings. Exit 1: findings. Exit 2: bad input (a missing path, a folder, an empty file, bytes that are
-not UTF-8, invalid JSON or not the expected shape), printed as one line on stderr.
+not UTF-8, invalid or too deeply nested JSON or not the expected shape), printed as one line on stderr. Control and
+line-separator characters from the export are printed escaped (\\x0a), so a record ID cannot add an output line.
 """
 import argparse
 import io
@@ -34,15 +37,44 @@ import sys
 from pathlib import Path
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM")
+LIMIT = 10**18  # minor units; an integer literal of more than 18 digits never becomes an int
+# Everything str.splitlines() breaks on, and other controls: C0, DEL, C1, and the line and paragraph separators.
+CONTROL = {c: f"\\x{c:02x}" for c in (*range(32), *range(127, 160))} | {0x2028: "\\u2028", 0x2029: "\\u2029"}
+
+
+class OutOfRange:
+    """An integer literal of more than 18 digits, kept as text so it is never converted, summed or compared."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def __repr__(self):
+        return "an integer of 10^18 or more"
+
+
+def to_int(text):
+    """json parse_int hook: int() on thousands of digits hits Python's digit limit, so long literals stay text."""
+    return OutOfRange(text) if len(text.lstrip("-")) > 18 else int(text)
+
+
+def problem(value):
+    """Why a value is not a usable amount in minor units, or None when it is one."""
+    if isinstance(value, OutOfRange) or (type(value) is int and abs(value) >= LIMIT):
+        return "is out of range (10^18 minor units or more)"
+    if type(value) is not int:  # bool is a subclass of int and must not pass
+        return f"is {'missing' if value is None else 'a ' + type(value).__name__}, not an integer in minor units"
+    return None
 
 
 def is_amount(value):
-    return type(value) is int  # bool is a subclass of int and must not pass
+    return problem(value) is None
 
 
 def ident(record, field, where):
     """A record's ID as a string; refuses a missing, empty or unhashable value."""
     value = record.get(field)
+    if isinstance(value, OutOfRange):  # a long integer ID (a 64-bit snowflake has 19 digits) is still an ID
+        return value.text
     if type(value) not in (str, int) or value == "":
         raise ValueError(f"{where} has no usable '{field}' (a non-empty string or an integer)")
     return str(value)
@@ -61,7 +93,7 @@ def approval_limits(data):
     limits = data.get("approval_threshold")
     if limits is None:
         return {}
-    if not isinstance(limits, dict) or not all(is_amount(limit) for limit in limits.values()):
+    if not isinstance(limits, dict) or not all(type(v) is int or isinstance(v, OutOfRange) for v in limits.values()):
         raise ValueError("'approval_threshold' must map each currency to an integer in minor units, "
                          "such as {\"EUR\": 50000}")
     return limits
@@ -77,10 +109,6 @@ def records(data, key):
     return items
 
 
-def describe(value):
-    return "missing" if value is None else f"a {type(value).__name__}"
-
-
 def check(data):
     """Return the findings for one parsed export, highest severity first. Raises ValueError for a wrong shape."""
     if not isinstance(data, dict):
@@ -89,7 +117,12 @@ def check(data):
     findings = []
 
     def add(severity, check_id, record, message):
-        findings.append({"severity": severity, "check": check_id, "record": record, "message": message})
+        findings.append({"severity": severity, "check": check_id,
+                         "record": record.translate(CONTROL), "message": message.translate(CONTROL)})
+
+    for cur, limit in limits.items():
+        if not is_amount(limit):  # out of range: that currency's refunds are not checked for approval
+            add("HIGH", "REF-INTEGER", f"approval_threshold.{cur}", f"limit {problem(limit)}")
 
     payments = {}
     for i, payment in enumerate(records(data, "payments")):
@@ -99,7 +132,7 @@ def check(data):
             raise ValueError(f"payment id {pid} appears more than once")
         payments[pid] = payment
         if not is_amount(payment.get("captured")):
-            add("HIGH", "REF-INTEGER", pid, f"captured is {describe(payment.get('captured'))}, not an integer in minor units")
+            add("HIGH", "REF-INTEGER", pid, f"captured {problem(payment.get('captured'))}")
     refunded, seen_ids, seen_keys = {}, set(), set()
     for i, item in enumerate(records(data, "refunds")):
         rid = ident(item, "id", f"refunds[{i}]")
@@ -125,7 +158,7 @@ def check(data):
                 add("HIGH", "REF-CURRENCY", rid, f"refund currency {cur!r} differs from payment {pid} ({payment['currency']!r})")
         amount = item.get("amount")
         if not is_amount(amount):
-            add("HIGH", "REF-INTEGER", rid, f"amount is {describe(amount)}, not an integer in minor units")
+            add("HIGH", "REF-INTEGER", rid, f"amount {problem(amount)}")
             continue
         if amount <= 0:  # never summed, so it cannot offset an over-refund
             add("HIGH", "REF-AMOUNT", rid, f"amount {amount} is not positive")
@@ -133,7 +166,7 @@ def check(data):
             refunded[pid] = refunded.get(pid, 0) + amount
         approver = item.get("approved_by")
         limit = limits.get(cur)
-        if limit is not None and amount > limit and not (isinstance(approver, str) and approver.strip()):
+        if is_amount(limit) and amount > limit and not (isinstance(approver, str) and approver.strip()):
             add("MEDIUM", "REF-APPROVAL", rid, f"amount {amount} {cur} is over the approval threshold {limit} with no approver")
     for pid, total in refunded.items():
         captured = payments[pid].get("captured")
@@ -162,9 +195,11 @@ def load_export(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        return json.loads(text)
+        return json.loads(text, parse_int=to_int)
     except json.JSONDecodeError as err:
         raise ValueError(f"{path} is not valid JSON ({err})") from None
+    except (ValueError, RecursionError) as err:  # nesting deeper than the interpreter's recursion limit
+        raise ValueError(f"{path} is not a usable JSON export ({type(err).__name__})") from None
 
 
 def self_test():
@@ -207,6 +242,9 @@ def self_test():
          found([paid], [ref("r1", 501)], approval_threshold={"JPY": 500}) == set()),
         ("a float amount is a finding", ("REF-INTEGER", "r1") in found([paid], [ref("r1", 1.5)])),
         ("a boolean amount is a finding", ("REF-INTEGER", "r1") in found([paid], [ref("r1", True)])),
+        ("an amount of 10^18 or more is out of range and not summed",
+         found([paid], [ref("r1", to_int("1" + "0" * 18)), ref("r2", 10**18), ref("r3", 400)])
+         == {("REF-INTEGER", "r1"), ("REF-INTEGER", "r2")}),
         ("a list is refused", refused([])),
         ("a duplicate payment ID is refused", refused({"payments": [paid, paid], "refunds": []})),
         ("a payment with no currency is refused", refused({"payments": [dict(paid, currency=None)], "refunds": []})),
@@ -238,7 +276,7 @@ def main(argv=None):
     try:
         findings = check(load_export(args.export))
     except (OSError, ValueError, RecursionError) as err:
-        print(f"error: {err}", file=sys.stderr)
+        print(f"error: {str(err).translate(CONTROL)}", file=sys.stderr)
         return 2
     counts = tally(findings)
     if args.json:

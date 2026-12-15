@@ -65,7 +65,7 @@ PATTERNS = (
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), None),
     ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)"), None),
     ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)"), None),
-    ("card-number", re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,22}(?!\d)"), luhn_ok),
+    ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,80}(?!\d)"), luhn_ok),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,34}\b"), iban_ok),
     ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,})\""), None),
     ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,})'"), None),
@@ -94,21 +94,37 @@ def _tag(kind, value):
     return f"[REDACTED:{kind}:{hashlib.sha256(value.encode('utf-8')).hexdigest()[:8]}]"
 
 
+def _longest_valid_run(whole, validator):
+    """(start, end) of the longest run of whole groups in `whole` that passes the validator, or None.
+
+    A group starts at a space or a dash, so a quantity, a year or an order number before a card, or a CVV after it,
+    is dropped and the card itself is still found."""
+    spans = [(m.start(), m.end()) for m in GROUP.finditer(whole)]
+    for size in range(len(spans), 0, -1):
+        for first in range(len(spans) - size + 1):
+            start, end = spans[first][0], spans[first + size - 1][1]
+            while start < end and whole[start] in " -":
+                start += 1
+            if validator(whole[start:end]):
+                return start, end
+    return None
+
+
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone."""
     counts = Counter()
 
-    def replacer(kind, validator):
+    def replacer(kind, pattern, validator):
         def replace(match):
             whole = match.group(0)
             if validator is not None:
-                groups = GROUP.findall(whole)
-                for keep in range(len(groups), 0, -1):
-                    candidate = "".join(groups[:keep])
-                    if validator(candidate):
-                        counts[kind] += 1
-                        return _tag(kind, candidate) + whole[len(candidate):]
-                return whole
+                run = _longest_valid_run(whole, validator)
+                if run is None:
+                    return whole
+                start, end = run
+                counts[kind] += 1
+                # The text on either side may hold another number, such as a second card: scan it again.
+                return pattern.sub(replace, whole[:start]) + _tag(kind, whole[start:end]) + pattern.sub(replace, whole[end:])
             counts[kind] += 1
             if "v" not in match.re.groupindex:
                 return _tag(kind, whole)
@@ -119,7 +135,8 @@ def redact(text):
 
     for kind, pattern, validator in PATTERNS:
         parts = TAG.split(text)  # odd indexes are tags
-        text = "".join(part if i % 2 else pattern.sub(replacer(kind, validator), part) for i, part in enumerate(parts))
+        text = "".join(part if i % 2 else pattern.sub(replacer(kind, pattern, validator), part)
+                       for i, part in enumerate(parts))
     return text, counts
 
 
@@ -139,6 +156,8 @@ def self_test():
         ("a Luhn-valid card is masked", kinds(f"paid with {card}")["card-number"] == 1),
         ("a Luhn-invalid number is kept", kinds("order 4111 1111 1111 1112")["card-number"] == 0),
         ("a card followed by a CVV is still found", kinds(f"{card} 123")["card-number"] == 1),
+        ("a card after a quantity or a dash is still found", kinds(f"qty 2 {card.replace(' ', '')}")["card-number"] == 1
+         and kinds(f"ref-{card.replace(' ', '')}")["card-number"] == 1),
         ("a mod-97-valid IBAN is masked", kinds(f"IBAN {iban} BIC NWBKGB2L")["iban"] == 1),
         ("a mod-97-invalid IBAN is kept", kinds("GB00 WEST 1234 5698 7654 32")["iban"] == 0),
         ("an email keeps its domain", "@example.org" in redact("bob@example.org")[0]),

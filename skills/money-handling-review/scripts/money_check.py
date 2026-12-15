@@ -17,7 +17,7 @@ not UTF-8, invalid JSON, or JSON that is not a non-empty entries list), as one l
 Checks:
   MNY-BALANCE   CRITICAL  a transaction's entries do not sum to zero in one of its currencies
   MNY-INTEGER   HIGH      an amount that is not an integer (a float, string, bool or nothing is a finding),
-                          or one out of range (10**18 minor units or more either way)
+                          or one out of range (10^18 minor units or more either way)
   MNY-CURRENCY  MEDIUM    a currency that is missing or not three uppercase letters
   MNY-DUP-ID    HIGH      an entry ID used more than once
   MNY-DUP-KEY   HIGH      one idempotency_key used by more than one transaction
@@ -35,9 +35,18 @@ SEVERITY = {"MNY-BALANCE": "CRITICAL", "MNY-INTEGER": "HIGH", "MNY-CURRENCY": "M
 RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
 CURRENCY = re.compile(r"[A-Z]{3}")
 # C0 and C1 controls, DEL and the Unicode line and paragraph separators: anything that could start a new line.
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 AMOUNT_LIMIT = 10**18  # beyond any real ledger; keeps sums printable
 SHOWN_TRANSACTIONS = 5
+
+
+class OutOfRange(str):
+    """A JSON integer literal of 19 or more digits (10^18 or more either way), kept as its text, never as an int."""
+
+
+def parse_int(text):
+    """json parse_int hook: no int past 18 digits is built, so no digit limit or huge sum is ever reached."""
+    return OutOfRange(text) if len(text.lstrip("-")) > 18 else int(text)
 
 
 def is_int(value):
@@ -76,9 +85,11 @@ def load(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as err:
+        data = json.loads(text, parse_int=parse_int)
+    except ValueError as err:
         raise ValueError(f"{path} is not valid JSON: {err}") from None
+    except RecursionError:
+        raise ValueError(f"{path} is nested too deeply to read") from None
     return entries_of(data)
 
 
@@ -104,12 +115,12 @@ def check(entries):
         record, transaction = str(entry["id"]), str(entry["transaction_id"])
         amount, currency = entry.get("amount"), entry.get("currency")
         id_uses[record] = id_uses.get(record, 0) + 1
-        if not is_int(amount):
-            add("MNY-INTEGER", record, f"amount is {describe(amount)}, not an integer in minor units; "
+        if isinstance(amount, OutOfRange) or is_int(amount) and abs(amount) >= AMOUNT_LIMIT:
+            add("MNY-INTEGER", record, f"amount out of range (10^18 minor units or more); "
                                        f"transaction {transaction} is not balance-checked")
             unchecked.add(transaction)
-        elif abs(amount) >= AMOUNT_LIMIT:
-            add("MNY-INTEGER", record, f"amount out of range (10**18 minor units or more); "
+        elif not is_int(amount):
+            add("MNY-INTEGER", record, f"amount is {describe(amount)}, not an integer in minor units; "
                                        f"transaction {transaction} is not balance-checked")
             unchecked.add(transaction)
         else:
@@ -171,6 +182,10 @@ def self_test():
          found([{**good[0], "amount": 10**18}, {**good[1], "amount": -1}]) == {("MNY-INTEGER", "e1")}),
         ("the largest in-range amount still balances",
          found([{**good[0], "amount": 10**18 - 1}, {**good[1], "amount": 1 - 10**18}]) == set()),
+        ("a 5000-digit JSON amount is an integer finding, not a crash",
+         found(entries_of(json.loads('{"entries": [{"id": "e1", "transaction_id": "t1", "amount": 1%s, '
+                                     '"currency": "EUR"}]}' % ("0" * 4999), parse_int=parse_int)))
+         == {("MNY-INTEGER", "e1")}),
         ("a lower-case currency is a finding", ("MNY-CURRENCY", "e1") in found([{**good[0], "currency": "eur"}, good[1]])),
         ("a missing currency is a finding", ("MNY-CURRENCY", "e1") in found([{**good[0], "currency": None}, good[1]])),
         ("a duplicate entry ID is a finding", ("MNY-DUP-ID", "e1") in found([good[0], {**good[1], "id": "e1"}])),
@@ -203,7 +218,7 @@ def main(argv=None):
         return 2
     try:
         entries = load(args.export)
-    except (OSError, ValueError, RecursionError) as err:
+    except (OSError, ValueError) as err:
         print(f"error: {CONTROL.sub(' ', str(err))}", file=sys.stderr)
         return 2
     findings = check(entries)

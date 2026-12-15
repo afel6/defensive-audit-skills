@@ -301,11 +301,14 @@ def main(argv=None):
     except UnicodeDecodeError:
         print(f"INVALID SCOPE: {args.scope} is not UTF-8 text; save it as UTF-8")
         return 2
-    except (OSError, json.JSONDecodeError) as err:
-        print(f"INVALID SCOPE: cannot read {args.scope}: {err}")
-        return 2
-    except ScopeError as err:
+    except ScopeError as err:  # before ValueError, which it subclasses: the scope's own reason is the message
         print(f"INVALID SCOPE: {err}")
+        return 2
+    except (OSError, ValueError, RecursionError) as err:  # bad JSON, a number too long to read, or deep nesting
+        reason = ("nested too deeply" if isinstance(err, RecursionError)
+                  else "a number in it is too long to read" if "integer string conversion" in str(err)
+                  else str(err).splitlines()[0][:200])
+        print(f"INVALID SCOPE: cannot read {args.scope}: {reason}")
         return 2
     if args.validate:
         print(f"VALID SCOPE: {scope['engagement_id']}, authorised by {scope['granted_by']} ({scope['document']}), "

@@ -259,6 +259,7 @@ class Cli(unittest.TestCase):
             code, out, _ = run(SCOPE_CHECK, write_scope(tmp, {**RAW, "allowed_tests": ["denial-of-service"]}), "--validate")
             self.assertEqual(code, 2)
             self.assertIn("never allowed", out)
+            self.assertNotIn("cannot read", out, "a scope problem must report its own reason, not a read error")
             self.assertEqual(run(SCOPE_CHECK, Path(tmp) / "missing.json", "--validate")[0], 2)
 
 

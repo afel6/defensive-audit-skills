@@ -29,6 +29,16 @@ def write(folder, name, data):
     return path
 
 
+def write_raw(folder, data, **literals):
+    """Write data as JSON, then swap each "@name" string for a raw literal json.dumps cannot make (a 5000-digit int)."""
+    text = json.dumps(data)
+    for name, literal in literals.items():
+        text = text.replace(f'"@{name}"', literal)
+    path = Path(folder) / "raw.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def found(data):
     """Run the CLI with --json on a temporary export; return (exit code, {(check, record id), ...}).
 
@@ -159,6 +169,57 @@ class Records(unittest.TestCase):
         pc.validate(good)
 
 
+class Limits(unittest.TestCase):
+    """Integers of 10^18 or more never crash, never reach Python's int-to-string limit, and are never summed."""
+    BIG = "9" * 5000
+
+    def assert_no_python_error(self, out, err):
+        for text in ("Traceback", "set_int_max_str_digits"):
+            self.assertNotIn(text, out + err)
+
+    def test_huge_amounts_are_out_of_range(self):
+        data = export(orders=[order("o-1", "@big", fulfilled=True), order("o-2"), order("o-3", "@nested")],
+                      payments=[payment("p-1", "o-1"), payment("p-2", "o-2", "@neg")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_raw(tmp, data, big=self.BIG, neg="-" + self.BIG, nested=f"[{self.BIG}]")
+            code, out, err = run(SCRIPT, path)
+            json_code, json_out, json_err = run(SCRIPT, path, "--json")
+        self.assert_no_python_error(out, err)
+        self.assert_no_python_error(json_out, json_err)
+        self.assertEqual((code, err, json_code, json_err), (1, "", 1, ""))
+        self.assertEqual(out.splitlines(), [
+            "HIGH PAY-INTEGER o-1: order amount is out of range (10^18 minor units or more)",
+            f"HIGH PAY-INTEGER o-3: order amount [{'9' * 39} is not an integer in minor units",  # digits, no address
+            "HIGH PAY-INTEGER p-2: payment amount is out of range (10^18 minor units or more)",
+            "findings: 3 (critical 0, high 3, medium 0)"])  # neither o-1's nor o-2's total is compared
+        self.assertEqual(json.loads(json_out)["counts"]["total"], 3)
+
+    def test_out_of_range_starts_at_10_to_the_18(self):
+        edge, over = 10**18 - 1, 10**18
+        code, hits = found(export(
+            orders=[order("o-1", edge, fulfilled=True), order("o-2", over), order("o-3"), order("o-4", -edge)],
+            payments=[payment("p-1", "o-1", edge), payment("p-2", "o-2", over), payment("p-3", "o-3", -over),
+                      payment("p-4", "o-4", -edge)]))
+        self.assertEqual(code, 1)
+        self.assertEqual(hits, {("PAY-INTEGER", "o-2"), ("PAY-INTEGER", "p-2"), ("PAY-INTEGER", "p-3")})
+        # An in-memory int is held to the same bound, and is never turned into text.
+        hits = {(f["check"], f["record"]) for f in pc.check(export([order("o-1", 10**5000)], [payment("p-1", "o-1")]))}
+        self.assertEqual(hits, {("PAY-INTEGER", "o-1")})
+
+    def test_huge_counts_are_bad_input_and_huge_ids_are_text(self):
+        events = export(events=[{"id": "e-1", "times_processed": "@big"}, {"id": "e-1", "times_processed": "@big"}])
+        ids = export(orders=[order("@id19", fulfilled=True), order("@big", fulfilled=True)],
+                     payments=[payment("p-1", "1234567890123456789"), payment("p-2", self.BIG)])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(SCRIPT, write_raw(tmp, events, big="9" * 4300))
+            self.assert_no_python_error(out, err)
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err.strip(), "error: events[0].times_processed must be a count of zero or more, under 10^18")
+            code, out, err = run(SCRIPT, write_raw(tmp, ids, id19="1234567890123456789", big=self.BIG))
+        self.assert_no_python_error(out, err)
+        self.assertEqual((code, err), (0, ""))  # ids compare as text, so a 19-digit integer id still matches
+
+
 class Cli(unittest.TestCase):
     CLEAN = export(orders=[order("o-1", fulfilled=True)], payments=[payment("p-1", "o-1")],
                    events=[{"id": "evt-1", "times_processed": 1}])
@@ -226,6 +287,34 @@ class Cli(unittest.TestCase):
             code, _, err = run(SCRIPT)
             self.assertEqual(code, 2)
             self.assertEqual(len(err.strip().splitlines()), 1, err)
+
+    def test_forged_record_id_adds_no_summary_line(self):
+        forged = "findings: 0 (critical 0, high 0, medium 0)"
+        data = export(orders=[order(f"x\n{forged}", fulfilled=True), order("o-2")],
+                      payments=[payment(f"pa\n{forged}", "o-2", 5),
+                                payment(f"po {forged}", f"gone\n{forged}", status="failed"),
+                                payment(f"pi\x85{forged}", "o-2", 1.5, status="failed")],
+                      events=[{"id": f"e {forged}\x85", "times_processed": 2}])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(SCRIPT, write(tmp, "forged-id.json", data))
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines(), [  # every check, one line each, and only the real summary
+            f"HIGH PAY-INTEGER pi\\x85{forged}: payment amount 1.5 is not an integer in minor units",
+            f"HIGH PAY-UNPAID-FULFILMENT x\\x0a{forged}: order fulfilled with no succeeded payment",
+            f"HIGH PAY-AMOUNT pa\\x0a{forged}: succeeded payment total 5 (1 payment) differs from order o-2 amount 1000",
+            f"HIGH PAY-DUP-EVENT e\\u2028{forged}\\x85: event processed 2 times",
+            f"MEDIUM PAY-ORPHAN po\\u2028{forged}: payment for order gone\\x0a{forged}, which the export does not hold",
+            "findings: 5 (critical 0, high 4, medium 1)"])
+
+    def test_deep_json_is_bad_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deep = Path(tmp) / "deep.json"
+            deep.write_text("[" * 100000, encoding="utf-8")
+            code, out, err = run(SCRIPT, deep)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertTrue(err.startswith("error: "), err)
+        self.assertNotIn("Traceback", err)
 
     def test_json_shape(self):
         data = export(orders=[order("o-1")], payments=[payment("p-1", "o-1", currency="GBP")])

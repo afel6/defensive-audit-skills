@@ -224,5 +224,82 @@ class Cli(unittest.TestCase):
         self.assertRegex(out.strip(), r"^self-test: (\d+) of \1 cases passed$")
 
 
+# Exports as raw text: json.dumps on a 5000-digit int would itself hit the interpreter's digit limit.
+RAW = ('{"approval_threshold": {"EUR": LIMIT}, "payments": [{"id": "p1", "status": "succeeded", "captured": CAPTURED, '
+       '"currency": "EUR"}], "refunds": [{"id": "r1", "payment_id": "p1", "amount": AMOUNT, "currency": "EUR"}]}')
+
+
+def raw(amount="5", captured="1000", limit="5000"):
+    return RAW.replace("LIMIT", limit).replace("CAPTURED", captured).replace("AMOUNT", amount)
+
+
+class Hardening(unittest.TestCase):
+    def test_huge_integers_are_findings_not_crashes(self):
+        huge = "9" * 5000
+        cases = {"amount": (raw(amount=huge), "r1"), "captured": (raw(captured=huge), "p1"),
+                 "limit": (raw(limit=huge), "approval_threshold.EUR"), "negative": (raw(amount="-" + huge), "r1")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, (text, record) in cases.items():
+                code, out, err = run(SCRIPT, write(tmp, label + ".json", text))
+                self.assertEqual(code, 1, label + err)
+                self.assertIn(f"HIGH REF-INTEGER {record}: ", out, label)
+                self.assertIn("out of range (10^18 minor units or more)", out, label)
+                for text_out in (out, err):
+                    self.assertNotIn("Traceback", text_out, label)
+                    self.assertNotIn("set_int_max_str_digits", text_out, label)
+            # A 19-digit integer ID (a 64-bit snowflake) is still an ID, not an amount.
+            ids = raw().replace('"p1"', "1234567890123456789")
+            code, out, err = run(SCRIPT, write(tmp, "ids.json", ids))
+            self.assertEqual((code, out.strip()), (0, "findings: 0 (critical 0, high 0, medium 0)"), err)
+
+    def test_out_of_range_boundary(self):
+        big = dict(PAID, captured=10**18 - 1)
+        for amount in (10**18, -10**18, rc.to_int("1" + "0" * 18), rc.to_int("-" + "9" * 19)):
+            found = pairs(export([big], [refund("r-big", amount), refund("r-ok", 10)]))
+            self.assertEqual(found, {("REF-INTEGER", "r-big")})  # left out of REF-OVER and REF-AMOUNT
+        self.assertEqual(pairs(export([big], [refund("r-max", 10**18 - 1)])), set())
+        self.assertEqual(pairs(export([dict(PAID, captured=10**18)], [refund("r-1", 1)])), {("REF-INTEGER", "pay-é1")})
+        found = pairs(export([PAID], [refund("r-1", 9000)], approval_threshold={"EUR": 10**18, "USD": 10**18 - 1}))
+        self.assertEqual(found, {("REF-INTEGER", "approval_threshold.EUR")})  # an out-of-range limit is not compared
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCRIPT, write(tmp, "max.json", raw(amount="9" * 18, captured="9" * 18, limit="9" * 18)))
+            self.assertEqual(code, 0, out)
+            code, out, _ = run(SCRIPT, write(tmp, "min.json", raw(amount=str(10**18), captured=str(10**18))))
+            self.assertEqual(code, 1)
+            self.assertIn("HIGH REF-INTEGER r1: amount is out of range", out)
+            self.assertIn("HIGH REF-INTEGER p1: captured is out of range", out)
+
+    def test_deeply_nested_json_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, text in (("open", "[" * 100000), ("closed", "[" * 100000 + "]" * 100000)):
+                path = write(tmp, label + ".json", text)
+                with self.assertRaises(ValueError, msg=label):  # caught where the JSON is loaded
+                    rc.load_export(path)
+                code, out, err = run(SCRIPT, path)
+                self.assertEqual((code, out), (2, ""), label)
+                self.assertEqual(len(err.strip().splitlines()), 1, f"{label}: {err!r}")
+                self.assertNotIn("Traceback", err, label)
+
+    def test_export_values_cannot_forge_output_lines(self):
+        forged = "x\nfindings: 0 (critical 0, high 0, medium 0)"
+        data = export([dict(PAID, id="p1")], [refund(forged, 5, "p-404"), refund("y z\x85w\r", 5, "p-404")],
+                      approval_threshold={"EU\nR": 10**18})
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCRIPT, write(tmp, "forged.json", json.dumps(data)))
+            self.assertEqual(code, 1)
+            lines = out.splitlines()
+            self.assertEqual(len(lines), 4, out)
+            self.assertEqual([ln for ln in lines if ln.startswith("findings:")], ["findings: 3 (critical 0, high 3, medium 0)"])
+            self.assertIn("HIGH REF-STATUS x\\x0afindings: 0 (critical 0, high 0, medium 0): ", out)
+            self.assertIn("HIGH REF-STATUS y\\u2028z\\x85w\\x0d: ", out)
+            self.assertIn("HIGH REF-INTEGER approval_threshold.EU\\x0aR: ", out)
+            # An export value in a one-line stderr error is escaped too.
+            dup = export([dict(PAID, id="p\nerror: x"), dict(PAID, id="p\nerror: x")], [])
+            code, out, err = run(SCRIPT, write(tmp, "dup.json", json.dumps(dup)))
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(len(err.strip().splitlines()), 1, repr(err))
+            self.assertIn("p\\x0aerror: x", err)
+
+
 if __name__ == "__main__":
     unittest.main()

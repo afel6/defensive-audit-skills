@@ -164,6 +164,55 @@ class Cli(unittest.TestCase):
         found = {(f["check"], f["record"]) for f in json.loads(json_out)["findings"]}
         self.assertEqual(found, {("MNY-INTEGER", "e-1"), ("MNY-INTEGER", "e-2")})
 
+    def test_5000_digit_amount_is_an_integer_finding_not_a_crash(self):
+        # Past Python's 4300-digit int limit: json.loads alone would fail with a set_int_max_str_digits() hint.
+        huge = "9" * 5000
+        text = ('{"entries": [{"id": "e-1", "transaction_id": "T-1", "amount": %s, "currency": "EUR"},'
+                ' {"id": "e-2", "transaction_id": "T-1", "amount": -%s, "currency": "EUR"}]}' % (huge, huge))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "huge.json"
+            path.write_text(text, encoding="utf-8")
+            code, out, err = run(MONEY_CHECK, path)
+            json_code, json_out, json_err = run(MONEY_CHECK, path, "--json")
+        self.assertEqual((code, json_code), (1, 1), err + json_err)
+        for text_out in (out + err, json_out + json_err):
+            self.assertNotIn("Traceback", text_out)
+            self.assertNotIn("set_int_max_str_digits", text_out)
+        self.assertIn("HIGH MNY-INTEGER e-1: amount out of range (10^18 minor units or more)", out)
+        self.assertIn("HIGH MNY-INTEGER e-2: amount out of range (10^18 minor units or more)", out)
+        found = {(f["check"], f["record"]) for f in json.loads(json_out)["findings"]}
+        self.assertEqual(found, {("MNY-INTEGER", "e-1"), ("MNY-INTEGER", "e-2")})
+
+    def test_out_of_range_starts_at_10_to_the_18(self):
+        long_id = 1234567890123456789012345  # a numeric ID past 18 digits is still an ID, kept in full
+        data = {"entries": [entry("e-1", "T-1", 10**18), entry("e-2", "T-1", -10**18),
+                            entry("e-3", "T-2", 10**18 - 1), entry("e-4", "T-2", 1 - 10**18),
+                            entry("e-5", long_id, 5), entry("e-6", long_id, -4)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(MONEY_CHECK, write(tmp, data), "--json")
+        self.assertEqual(code, 1, err)
+        found = {(f["check"], f["record"]) for f in json.loads(out)["findings"]}
+        self.assertEqual(found, {("MNY-INTEGER", "e-1"), ("MNY-INTEGER", "e-2"), ("MNY-BALANCE", str(long_id))})
+
+    def test_deeply_nested_json_exits_2_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "deep.json"
+            path.write_text("[" * 100000, encoding="utf-8")
+            code, out, err = run(MONEY_CHECK, path)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertNotIn("Traceback", err)
+
+    def test_newline_in_an_id_cannot_forge_the_summary(self):
+        forged_id = "x\nfindings: 0 (critical 0, high 0, medium 0)"
+        data = {"entries": [entry(forged_id, "T-1", 100), entry(forged_id, "T-1", -100)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(MONEY_CHECK, write(tmp, data))
+        self.assertEqual(code, 1)
+        summaries = [line for line in out.splitlines() if line.startswith("findings:")]
+        self.assertEqual(summaries, ["findings: 1 (critical 0, high 1, medium 0)"], out)
+        self.assertIn("HIGH MNY-DUP-ID x\\x0afindings: 0 (critical 0, high 0, medium 0): ", out)
+
     def test_line_breaks_in_ids_cannot_forge_lines(self):
         # Under UTF-8 output (the default on Linux and macOS) NEL and U+2028 would otherwise split a line.
         forged_id = "x CRITICAL MNY-BALANCE forged"

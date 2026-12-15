@@ -37,6 +37,50 @@ def evidence_file(skill, evidence):
     return SKILLS / skill / "SKILL.md", evidence
 
 
+# One phrase per passive-check bullet of each SPEC_LOCK section 4 area, as it appears in the skill: deleting any
+# single check from a skill fails this test, not only the check its matrix row anchors.
+PASSIVE_CHECKS = {
+    "ownership-authorisation-review": [
+        "checks owner or tenant on the server", "Queries are scoped by tenant",
+        "Admin and role functions are guarded on the server", "Ownership never comes from the client",
+        "Ownership transfer needs re-authentication"],
+    "money-handling-review": [
+        "never binary floating point", "every amount carries its currency", "one explicit rounding rule",
+        "client-supplied amounts are never trusted", "the ledger is append-only and double-entry",
+        "balance updates are atomic", "every money-moving operation has an idempotency key"],
+    "invoice-integrity-review": [
+        "invoice numbers are unique, and any gap is flagged", "each line total is quantity times unit price",
+        "the invoice total is the sum of the lines plus tax", "rounding is in minor units",
+        "an issued invoice is immutable, and every correction is made by credit note",
+        "checks on the server that the caller owns the invoice", "every rendered field (page, PDF, email) is escaped",
+        "the invoice holds only the personal data it needs"],
+    "payment-integration-review": [
+        "The server sets amount and currency", "constant-time comparison",
+        "Webhook events are de-duplicated by event ID", "Payment creation is idempotent",
+        "The payment state machine cannot be skipped", "Orders are fulfilled only after a server-confirmed success",
+        "Full card numbers and CVV are never stored or logged", "with test and live keys separate"],
+    "refund-controls-review": [
+        "Refunds never exceed captured minus prior refunds, checked atomically on the server",
+        "Refund creation is idempotent", "Refunds go to the original payment method only",
+        "Large refunds need a second approver", "There is an audit trail",
+        "Refunds after a chargeback or an open dispute on the same payment are blocked",
+        "Partial-refund arithmetic is in integer minor units"],
+    "quota-enforcement-review": [
+        "Limits are enforced on the server, per tenant or key", "Counters are atomic", "Window semantics are clear",
+        "Every path is enforced", "Expensive operations have their own limits", "Enforcement fails closed",
+        "Metering for billing comes from the same events as enforcement"],
+}
+
+
+class Areas(unittest.TestCase):
+    def test_every_passive_check_is_in_its_skill(self):
+        for skill, phrases in PASSIVE_CHECKS.items():
+            text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+            for phrase in phrases:
+                with self.subTest(skill=skill, check=phrase):
+                    self.assertIn(phrase, text)
+
+
 class Matrix(unittest.TestCase):
     def test_every_row_is_traceable(self):
         rows = matrix_rows()

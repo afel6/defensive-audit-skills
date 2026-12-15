@@ -43,7 +43,7 @@ license: Apache-2.0
    The script buckets usage by UTC hour, day or month per tenant and metric. This matches the owner's windows only when they are UTC calendar hours, days or months. For local-time, anniversary-anchored or rolling windows, treat a QTA-OVER, and a clean run, as indicative only. Confirm against the owner's own window rule from step 1. It reports:
    - QTA-OVER (High): units in one window bucket exceed the limit.
    - QTA-DUP (High): a usage id appears more than once, which is double metering. The repeat is not summed again.
-   - QTA-NONPOSITIVE (Medium): units that are zero, negative or not an integer. They are not summed.
+   - QTA-NONPOSITIVE (Medium): units that are zero, negative or not an integer. They are not summed. Units or a limit of 10^18 or more either way are out of range and reported here too; such a limit is not compared.
    - QTA-NO-LIMIT (Medium): usage for a tenant and metric that has no limit.
    - QTA-BAD-TIME (Medium): a time that is missing, unparsable or has no time zone.
    Exit 0: no findings. Exit 1: findings. Exit 2: the export is unreadable or not this shape; fix it with the owner and run again.

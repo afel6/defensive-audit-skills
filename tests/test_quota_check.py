@@ -1,5 +1,6 @@
 """quota_check.py: usage over the limit per UTC window, bad usage events, missing limits, and the CLI contract."""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,8 @@ QUOTA_CHECK = SKILLS / "quota-enforcement-review" / "scripts" / "quota_check.py"
 qc = load(QUOTA_CHECK)
 
 HOURLY = {"tenant": "acme", "metric": "api_calls", "limit": 100, "window": "hour"}
+BIG = 10**18  # the first value out of range
+UNSAFE = re.compile("[\x00-\x1f\x7f\x85  ]")
 
 
 def event(event_id, units=10, at="2026-12-15T10:05:00Z", tenant="acme", metric="api_calls"):
@@ -63,6 +66,31 @@ class Checks(unittest.TestCase):
                      {k: v for k, v in event("missing").items() if k != "at"}]
         self.assertEqual(sorted(records(bad_times + good, "QTA-BAD-TIME")),
                          ["date-only", "junk", "missing", "naive", "number"])
+
+    def test_out_of_range_integers(self):
+        # Units of 10**18 or more either way are the integer finding, never summed into a window.
+        roomy = {**HOURLY, "limit": BIG - 1}
+        found = qc.audit({"limits": [roomy], "usage": [event("big", BIG), event("neg", -BIG), event("ok")]})
+        self.assertEqual([(f["check"], f["record"]) for f in found],
+                         [("QTA-NONPOSITIVE", "big"), ("QTA-NONPOSITIVE", "neg")])
+        self.assertTrue(all("out of range" in f["message"] for f in found), found)
+        self.assertEqual(records([event("big", BIG), event("ok")], "QTA-OVER"), [])
+        # One below is an ordinary integer.
+        self.assertEqual(qc.audit({"limits": [roomy], "usage": [event("edge", BIG - 1)]}), [])
+        # A limit out of range is a finding for that limit: its window is not compared, and the pair still has a limit.
+        huge_limit = [{**HOURLY, "limit": BIG}]
+        found = qc.audit({"limits": huge_limit, "usage": [event("a", 101)]})
+        self.assertEqual([(f["check"], f["record"]) for f in found], [("QTA-NONPOSITIVE", "acme/api_calls")])
+        self.assertIn("out of range", found[0]["message"])
+
+    def test_export_values_cannot_add_lines(self):
+        forged = "x\nfindings: 0\r\x0b\x1e\x85  \x00\x7f"
+        found = qc.audit({"limits": [HOURLY], "usage": [event(forged, 0), event(forged + "2", tenant=forged)]})
+        self.assertEqual({f["check"] for f in found}, {"QTA-NONPOSITIVE", "QTA-NO-LIMIT"})
+        for finding in found:
+            for text in (finding["record"], finding["message"]):
+                self.assertIsNone(UNSAFE.search(text), text)
+        self.assertIn("x\\x0afindings: 0\\x0d", [f["record"][:20] for f in found])
 
 
 def write(folder, name, data):
@@ -121,6 +149,8 @@ class Cli(unittest.TestCase):
         self.assert_bad_input(write(self.dir, "list.json", "[]"))
         self.assert_bad_input(write(self.dir, "list-id.json", export_text([{**event("a"), "id": ["a"]}])))
         self.assert_bad_input(write(self.dir, "bad-window.json", export_text([], [{**HOURLY, "window": "week"}])))
+        for odd in ([], {}, ["day"], 7, None):
+            self.assert_bad_input(write(self.dir, "odd-window.json", export_text([], [{**HOURLY, "window": odd}])))
         self.assert_bad_input(write(self.dir, "bad-limit.json", export_text([], [{**HOURLY, "limit": 1.5}])))
         self.assert_bad_input()
 
@@ -133,6 +163,42 @@ class Cli(unittest.TestCase):
         self.assertEqual(report["findings"], [{"severity": "HIGH", "check": "QTA-DUP", "record": "é-1",
                                                "message": report["findings"][0]["message"]}])
         self.assertEqual(report["counts"], {"total": 1, "critical": 0, "high": 1, "medium": 0})
+
+    def test_huge_integers_are_findings_not_errors(self):
+        # Built as text: a 5000-digit int cannot be made or printed in this process either.
+        template = export_text([event("huge", 7)], [{**HOURLY, "limit": 8}])
+        digits = "9" * 5000
+        cases = {"units": template.replace('"units": 7', f'"units": {digits}'),
+                 "negative units": template.replace('"units": 7', f'"units": -{digits}'),
+                 "limit": template.replace('"limit": 8', f'"limit": {digits}')}
+        for name, text in cases.items():
+            for args in ((), ("--json",)):
+                code, out, err = run(QUOTA_CHECK, write(self.dir, "huge.json", text), *args)
+                self.assertEqual((code, err), (1, ""), (name, args))
+                for banned in ("Traceback", "set_int_max_str_digits", "QTA-OVER"):
+                    self.assertNotIn(banned, out, (name, args))
+                self.assertIn("QTA-NONPOSITIVE", out)
+                self.assertIn("out of range", out)
+        # The bound read from JSON text: exactly 10**18 is a finding, 10**18 - 1 is not.
+        roomy = [{**HOURLY, "limit": BIG - 1}]
+        code, out, _ = run(QUOTA_CHECK, write(self.dir, "bound.json", export_text([event("edge", BIG)], roomy)))
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("MEDIUM QTA-NONPOSITIVE edge: "), out)
+        code, out, _ = run(QUOTA_CHECK, write(self.dir, "bound.json", export_text([event("edge", BIG - 1)], roomy)))
+        self.assertEqual((code, out.strip()), (0, "findings: 0 (critical 0, high 0, medium 0)"))
+
+    def test_deep_json_exits_2(self):
+        self.assert_bad_input(write(self.dir, "open-deep.json", "[" * 100000))
+
+    def test_record_ids_cannot_forge_lines(self):
+        forged = "x\nfindings: 0 (critical 0, high 0, medium 0)"
+        code, out, _ = run(QUOTA_CHECK, write(self.dir, "forged.json", export_text([event(forged, 0)])))
+        self.assertEqual(code, 1)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        escaped = "MEDIUM QTA-NONPOSITIVE x\\x0afindings: 0 (critical 0, high 0, medium 0): "
+        self.assertTrue(lines[0].startswith(escaped), lines)
+        self.assertEqual(lines[1], "findings: 1 (critical 0, high 0, medium 1)")
 
     def test_self_test(self):
         code, out, err = run(QUOTA_CHECK, "--self-test")

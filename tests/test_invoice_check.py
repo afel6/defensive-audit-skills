@@ -35,6 +35,14 @@ def findings(*invoices):
     return code, json.loads(out)["findings"]
 
 
+def run_text(text, *args):
+    """Run the CLI on raw JSON text, for literals json.dumps cannot write; return (exit code, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "invoices.json"
+        path.write_text(text, encoding="utf-8")
+        return run(SCRIPT, path, *args)
+
+
 def checks_on(found, record):
     return {f["check"] for f in found if f["record"] == record}
 
@@ -66,7 +74,7 @@ class Checks(unittest.TestCase):
             self.assertEqual(checks_on(found, record), set(), record)
 
     def test_arithmetic_mismatches(self):
-        big = 999_999_999_999_999_999
+        big = 999_999_999  # big * big is the largest square under the 10^18 cap, and not exact as a float
         code, found = findings(
             invoice("L-0001", lines=[{"quantity": 3, "unit_price": 500, "total": 1499}]),
             invoice("L-0002", lines=[{"quantity": 1, "unit_price": 4.99, "total": 499}]),  # major vs minor units
@@ -85,8 +93,8 @@ class Checks(unittest.TestCase):
                                      {"quantity": "0.5", "unit_price": 5, "total": 2},  # half-even
                                      {"quantity": "0.5", "unit_price": 5, "total": 3},  # half-up
                                      {"quantity": "-1.5", "unit_price": 3, "total": -4}]),
-            invoice("D-0002", lines=[{"quantity": big, "unit_price": big, "total": big * big},
-                                     {"quantity": "123456789012345678.5", "unit_price": 2,
+            invoice("D-0002", lines=[{"quantity": big, "unit_price": big, "total": big * big}]),
+            invoice("D-0003", lines=[{"quantity": "123456789012345678.5", "unit_price": 2,
                                       "total": 246913578024691357}]),
             invoice("G-0001"),
         )
@@ -101,7 +109,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(len([f for f in found if f["record"] == "I-0002"]), 2)
         self.assertEqual(checks_on(found, "N-0001"), {"INV-NUMBER"})
         self.assertEqual(len([f for f in found if f["record"] == "N-0001"]), 7)
-        for record in ("D-0001", "D-0002", "G-0001"):
+        for record in ("D-0001", "D-0002", "D-0003", "G-0001"):
             self.assertEqual(checks_on(found, record), set(), record)
         self.assertTrue(all(f["severity"] == "HIGH" for f in found if f["check"] != "INV-GAP"))
 
@@ -216,6 +224,74 @@ class Cli(unittest.TestCase):
         code, out, _ = run(SCRIPT, "--self-test")
         self.assertEqual(code, 0, out)
         self.assertRegex(out.strip(), r"^self-test: (\d+) of \1 cases passed$")
+
+
+class Hardening(unittest.TestCase):
+    RANGE = "out of range (10^18 minor units or more)"
+
+    def test_huge_integers_are_findings_not_crashes(self):
+        export = {"invoices": [
+            invoice("H-0001", lines=[{"quantity": 1, "unit_price": 500, "total": "HUGE"}]),
+            invoice("H-0002", lines=[{"quantity": "HUGE", "unit_price": "-HUGE", "total": 1000}]),
+            {**invoice("H-0003"), "tax": "-HUGE"},
+            invoice("H-0004", total="-HUGE"),
+            invoice(10**20, total=1),  # a long integer invoice number is still a number, not a bad value
+        ]}
+        text = json.dumps(export).replace('"-HUGE"', "-" + "9" * 5000).replace('"HUGE"', "9" * 5000)
+        for args in ((), ("--json",)):
+            code, out, err = run_text(text, *args)
+            self.assertEqual((code, err), (1, ""), args)
+            for leak in ("Traceback", "set_int_max_str_digits", "9" * 50):
+                self.assertNotIn(leak, out, args)
+        found = json.loads(out)["findings"]
+        for record, check_id, count in (("H-0001", "INV-INTEGER", 1), ("H-0002", "INV-NUMBER", 2),
+                                        ("H-0003", "INV-INTEGER", 1), ("H-0004", "INV-INTEGER", 1)):
+            mine = [f for f in found if f["record"] == record]
+            self.assertEqual({f["check"] for f in mine}, {check_id}, record)
+            self.assertEqual(len(mine), count, record)
+            self.assertTrue(all(self.RANGE in f["message"] for f in mine), mine)
+        self.assertEqual(checks_on(found, str(10**20)), {"INV-TOTAL"})
+
+    def test_limit_is_10_to_the_18_minor_units(self):
+        edge, over = 10**18 - 1, 10**18
+
+        def at(number, value, kind="invoice"):
+            return invoice(number, kind=kind, lines=[{"quantity": 1, "unit_price": value, "total": value}], tax=0)
+
+        exports = [at("B-0001", edge), at("B-0002", -edge, "credit_note"),
+                   at("B-0003", over), at("B-0004", -over, "credit_note")]
+        code, found = findings(*exports)  # through JSON: 10**18 has 19 digits
+        direct = ic.check({"invoices": exports})  # Python ints straight into check()
+        self.assertEqual(code, 1)
+        for result in (found, direct):
+            for record in ("B-0001", "B-0002"):
+                self.assertEqual(checks_on(result, record), set(), record)
+            for record in ("B-0003", "B-0004"):
+                self.assertEqual(checks_on(result, record), {"INV-INTEGER", "INV-NUMBER"}, record)
+                self.assertEqual(len([f for f in result if f["record"] == record]), 4, record)
+            self.assertTrue(all(self.RANGE in f["message"] for f in result))
+        code, found = findings(invoice("B-0005", lines=[{"quantity": 1e18, "unit_price": 1, "total": 1}]))
+        self.assertEqual(checks_on(found, "B-0005"), {"INV-NUMBER"})
+
+    def test_deep_json_exits_2_with_one_line(self):
+        code, out, err = run_text("[" * 100000)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("nested too deeply", err)
+
+    def test_record_ids_cannot_forge_lines(self):
+        ids = ["x\nfindings: 0 (critical 0, high 0, medium 0)", "y findings: 0", "z\x85findings: 0",
+               "w\rfindings: 0", "v\x00\x7f\x1b\x0b "]
+        code, out, _ = run_text(json.dumps({"invoices": [invoice(record, total=1) for record in ids]}))
+        self.assertEqual(code, 1)
+        lines = out.replace("\r\n", "\n").splitlines()  # splitlines also breaks on \x85,  , \r and \x0b
+        self.assertEqual([line for line in lines if line.startswith("findings:")],
+                         ["findings: 5 (critical 0, high 5, medium 0)"])
+        self.assertEqual(len(lines), 6)
+        for escaped in ("x\\nfindings: 0 (critical 0, high 0, medium 0)", "y\\u2028findings", "z\\x85findings",
+                        "w\\rfindings", "v\\x00\\x7f\\x1b\\x0b\\u2029"):
+            self.assertIn(escaped, out)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,8 @@ Input: {"invoices": [{"number", "series", "type": "invoice" or "credit_note", "c
         "lines": [{"quantity", "unit_price", "total", "currency" (optional)}], "subtotal", "tax", "total"}]}
 The line total, subtotal, tax and total are integers in minor units; a float, string, bool or missing value there
 is INV-INTEGER. Quantity and unit price (in minor units) are an integer, a finite JSON number or a plain decimal
-string such as "1.25"; anything else is INV-NUMBER. The arithmetic that needs a bad value is skipped.
+string such as "1.25"; anything else is INV-NUMBER. A value of 10^18 or more either way is out of range, the same
+finding (a JSON integer of over 18 digits is never read as an int). Arithmetic that needs a bad value is skipped.
 INV-LINE-MATH fires when the line total is more than half a minor unit from quantity times unit price, so a total
 rounded to the nearest whole minor unit passes (half-up or half-even). A missing series counts as "".
 Duplicates are keyed on (series, number). A sequence is the numbers that share a series and the text before their
@@ -24,10 +25,10 @@ Checks: INV-DUP-NUMBER (HIGH), INV-GAP (MEDIUM, for the owner to confirm), INV-L
 INV-SUBTOTAL (HIGH), INV-TOTAL (HIGH), INV-INTEGER (HIGH), INV-NUMBER (HIGH), INV-CURRENCY (MEDIUM),
 INV-NEGATIVE (MEDIUM). Text output escapes every non-printable character, so export data cannot drive the terminal.
 
-Exit 0: no findings. Exit 1: findings. Exit 2: bad input, as one line on stderr: no path, a missing path, a
-folder, an empty file, bytes that are not UTF-8, invalid JSON, or JSON not of the shape above (the top level is
-not an object, "invoices" is not a non-empty list, an invoice or a line is not an object, "lines" is not a list,
-"type" is not invoice or credit_note, "number" is not a non-empty string or an integer, "series" is not a string).
+Exit 0: no findings. Exit 1: findings. Exit 2: bad input, as one line on stderr: no path, a missing path, a folder,
+an empty file, bytes that are not UTF-8, invalid or too deeply nested JSON, or JSON not of the shape above (the top
+level is not an object, "invoices" is not a non-empty list, an invoice or a line is not an object, "lines" is not a
+list, "type" is not invoice or credit_note, "number" is not a non-empty string or an integer, "series" is not a string).
 """
 import argparse
 import io
@@ -49,6 +50,16 @@ CODE = re.compile(r"[A-Z]{3}")  # three uppercase letters; membership of the ISO
 TRAILING = re.compile(r"(?<![0-9])([0-9]{1,18})\Z")  # longer digit runs are not gap-checked
 DECIMAL = re.compile(r"-?[0-9]{1,18}(\.[0-9]{1,18})?")  # ASCII digits only: no exponent, NaN, "_" or padding
 HALF = Fraction(1, 2)
+LIMIT = 10**18  # minor units: beyond any real invoice, and keeps every sum and message printable
+RANGE = "out of range (10^18 minor units or more)"
+
+
+class OutOfRange(str):
+    """A JSON integer of more than 18 digits, kept as its digits: never a huge int, never an amount."""
+
+
+def read_int(text):  # json parse_int; a minus does not count as a digit
+    return int(text) if len(text.lstrip("-")) <= 18 else OutOfRange(text)
 
 
 def is_int(value):
@@ -82,9 +93,9 @@ def invoices_of(export):
         if not isinstance(inv, dict):
             raise ValueError(f"invoice {index} is not an object")
         number = inv.get("number")
-        if not (is_int(number) or isinstance(number, str) and number.strip()):
+        if not (is_int(number) or isinstance(number, str) and number.strip()):  # a long integer arrives as OutOfRange
             raise ValueError(f"invoice {index} has no number")
-        if not isinstance(inv.get("series", ""), str):
+        if type(inv.get("series", "")) is not str:  # OutOfRange is an integer, not a series
             raise ValueError(f"invoice {index}: series must be a string")
         if inv.get("type") not in TYPES:
             raise ValueError(f"invoice {index}: type must be invoice or credit_note")
@@ -102,13 +113,17 @@ def check(export):
         found.append({"severity": SEVERITY[check_id], "check": check_id, "record": record, "message": message})
 
     def integer(record, where, value):
-        if is_int(value):
+        if is_int(value) and abs(value) < LIMIT:
             return True
-        add("INV-INTEGER", record, f"{where} is {value!r}, not an integer")
+        reason = RANGE if is_int(value) or isinstance(value, OutOfRange) else f"{value!r}, not an integer"
+        add("INV-INTEGER", record, f"{where} is {reason}")
         return False
 
     def number(record, where, value):
         parsed = exact(value)
+        if isinstance(value, OutOfRange) or parsed is not None and abs(parsed) >= LIMIT:
+            add("INV-NUMBER", record, f"{where} is {RANGE}")
+            return None
         if parsed is None:
             add("INV-NUMBER", record, f"{where} is {value!r}, not an integer or a plain decimal")
         return parsed
@@ -188,9 +203,10 @@ def load_export(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as err:
-        raise ValueError(f"{path} is not valid JSON: {err}") from None
+        return json.loads(text, parse_int=read_int)
+    except (RecursionError, ValueError) as err:  # deep nesting raises RecursionError, bad JSON a ValueError
+        reason = "JSON nested too deeply" if isinstance(err, RecursionError) else f"not valid JSON: {err}"
+        raise ValueError(f"{path} is {reason}") from None
 
 
 def self_test():
@@ -229,6 +245,8 @@ def self_test():
         ("a decimal line total is a finding, not a crash", ids(variant(line={"total": 500.0})) == {"INV-INTEGER"}),
         ("a bool amount is a finding", ids(variant(tax=True)) == {"INV-INTEGER"}),
         ("a non-number quantity is a finding", ids(variant(line={"quantity": "two"})) == {"INV-NUMBER"}),
+        ("10^18 or more is out of range", ids(variant(tax=10**18), variant("T-0002", tax=read_int("9" * 5000)))
+         == {"INV-INTEGER"}),
         ("a yearly reset is no gap", ids(variant("T-2025-0099"), variant("T-2026-0001")) == set()),
         ("a gap after a yearly reset", ids(variant("T-2025-0001"), variant("T-2026-0001"), variant("T-2026-0003"))
          == {"INV-GAP"}),

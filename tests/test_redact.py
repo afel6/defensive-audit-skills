@@ -132,6 +132,17 @@ class Financial(unittest.TestCase):
             self.assertEqual(sum(counts.values()), 0, sample)
             self.assertEqual(text, f"ref {sample}")
 
+    def test_cards_after_numbers_letters_and_dashes_are_found(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        for sample in (f"qty 2 {self.CARD}", f"12345 {self.CARD}", f"ref-{self.CARD}", f"2026 {spaced}",
+                       f"{self.CARD} {self.CARD}", f"order 7-{spaced}-99"):
+            text, counts = rd.redact(sample)
+            self.assertNotIn(self.CARD, text.replace(" ", "").replace("-", ""), sample)
+            self.assertGreaterEqual(counts["card-number"], 1, sample)
+        self.assertEqual(rd.redact(f"{self.CARD} {self.CARD}")[1]["card-number"], 2)
+        code, _, _ = run(REDACT, "--check", stdin=f"qty 2 {self.CARD}\n")
+        self.assertEqual(code, 1, "--check must not clear a report that holds a card number")
+
     def test_valid_numbers_next_to_other_text_are_still_found(self):
         spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
         text, counts = rd.redact(f"{spaced} 123 exp 12/27")
