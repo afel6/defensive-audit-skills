@@ -88,6 +88,42 @@ class LoadScope(unittest.TestCase):
             self.assertInvalid(raw, "rate_limit_per_second")
         self.assertIsNone(scope(allowed_tests=["tls-check"], rate_limit_per_second=None)["rate"])
 
+    def test_exclusions_are_normalised_or_refused(self):
+        for exclusion, target in (("https://payments.staging.example.com/", "payments.staging.example.com"),
+                                  ("payments.staging.example.com:443", "payments.staging.example.com"),
+                                  ("203.0.113.5:443", "203.0.113.5")):
+            loaded = scope(exclusions=[exclusion])
+            self.assertIs(sc.check(loaded, target, "safe-validation", INSIDE)[0], False, exclusion)
+        for exclusion in ("\uff50\uff41\uff59\uff4d\uff45\uff4e\uff54\uff53.staging.example.com", "exa mple.com"):
+            raw = copy.deepcopy(RAW)
+            raw["exclusions"] = [exclusion]
+            self.assertInvalid(raw, "exclusion")
+
+    def test_unknown_top_level_keys_are_invalid(self):
+        raw = copy.deepcopy(RAW)
+        raw["exclusion"] = raw.pop("exclusions")
+        self.assertInvalid(raw, "unknown keys: exclusion")
+
+    def test_implausible_assets_are_invalid(self):
+        for kind, entries in (("domains", ["*.com"]), ("domains", ["*"]), ("ips", ["0.0.0.0/0"]), ("ips", ["::/0"]),
+                              ("ips", ["10.0.0.0/7"]), ("ips", ["fc00::/15"])):
+            raw = copy.deepcopy(RAW)
+            raw["assets"][kind] = entries
+            with self.assertRaises(sc.ScopeError, msg=entries):
+                sc.load_scope(raw)
+        raw = copy.deepcopy(RAW)
+        raw["authorisation"]["signed_on"] = "2026-12-16"
+        self.assertInvalid(raw, "signed_on is after the window starts")
+
+    def test_example_and_common_entries_still_load(self):
+        sc.load_scope(RAW)
+        raw = copy.deepcopy(RAW)
+        raw["assets"]["domains"] = ["_dmarc.example.com", "*.staging.example.com", "example.com."]
+        raw["assets"]["ips"] = ["2001:db8::/48", "203.0.113.0/28", "10.0.0.0/8", "2001:db8::/16"]
+        raw["exclusions"] = ["203.0.113.0/30", "env:staging", "github.com/example-org/old", "aws:111122223333"]
+        raw["authorisation"]["signed_on"] = "2026-12-15"
+        sc.load_scope(raw)
+
 
 class Classify(unittest.TestCase):
     def test_kinds(self):
@@ -196,6 +232,30 @@ class Hardening(unittest.TestCase):
         self.assertTrue(sc.check(self.scope, "mycheckout.example.com.", "tls-check", INSIDE)[0] is False)
         self.assertFalse(sc.is_payment_provider("notstripe.com"))
 
+    def test_non_ldh_hosts_are_refused(self):
+        for target in ("\uff50\uff41\uff59\uff4d\uff45\uff4e\uff54\uff53.staging.example.com",
+                       "payments\uff0estaging.example.com", "payments%2Estaging.example.com", "api%2estripe.com",
+                       "$(id).staging.example.com", "a`id`.staging.example.com", "a;id.staging.example.com",
+                       "a|b.staging.example.com", "a&&b.staging.example.com", "a>x.staging.example.com",
+                       "*.staging.example.com", "b\u00fccher.example"):
+            self.assertEqual(sc.classify(target)[0], "invalid", target)
+            allowed, message = sc.check(self.scope, target, "tls-check", INSIDE)
+            self.assertIs(allowed, False, target)
+            self.assertIn("one plain host", message)
+
+    def test_underscore_labels_pass(self):
+        loaded = scope(assets={"domains": ["example.com", "_dmarc.example.com"]})
+        self.assertTrue(sc.check(loaded, "_dmarc.example.com", "dns-check", INSIDE)[0])
+
+    def test_active_tests_need_a_host(self):
+        for target, test in (("env:staging", "safe-validation"), ("aws:111122223333", "safe-validation"),
+                             ("github.com/example-org/example-app", "safe-validation"), ("env:staging", "retest")):
+            allowed, message = sc.check(self.scope, target, test, INSIDE)
+            self.assertIs(allowed, False, target)
+            self.assertIn("active tests need the exact host or IP", message)
+        self.assertTrue(sc.check(self.scope, "env:staging", "config-review", INSIDE)[0])
+        self.assertTrue(sc.check(self.scope, "203.0.113.14", "safe-validation", INSIDE)[0])
+
     def test_window_end_is_inclusive(self):
         self.assertTrue(sc.check(self.scope, "example.com", "tls-check", datetime(2026, 12, 15, 17, 0, tzinfo=timezone.utc))[0])
 
@@ -250,6 +310,23 @@ class Cli(unittest.TestCase):
             code, out, _ = run(SCOPE_CHECK, write_scope(tmp, open_now(), "utf-16"), "--validate")
             self.assertEqual(code, 2)
             self.assertIn("save it as UTF-8", out)
+
+    def test_duplicate_keys_exit_2(self):
+        text = json.dumps(open_now())
+        text = text[:text.rindex("}")] + ', "exclusions": []}'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scope.json"
+            path.write_text(text, encoding="utf-8")
+            code, out, err = run(SCOPE_CHECK, path, "--validate")
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate key", out)
+        self.assertNotIn("Traceback", err)
+
+    def test_validate_lists_exclusions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCOPE_CHECK, write_scope(tmp, open_now()), "--validate")
+        self.assertEqual(code, 0)
+        self.assertIn("exclusions: payments.staging.example.com, 203.0.113.5", out)
 
     def test_bad_files_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:

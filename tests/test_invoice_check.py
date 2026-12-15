@@ -133,6 +133,25 @@ class Checks(unittest.TestCase):
         self.assertTrue(all(f["severity"] == "MEDIUM" for f in found))
 
 
+    def test_negative_tax_on_an_invoice(self):
+        code, found = findings(invoice("F-1", tax=-500, total=500))
+        negative = [f for f in found if f["check"] == "INV-NEGATIVE" and f["record"] == "F-1"]
+        self.assertEqual(code, 1)
+        self.assertTrue(negative and "negative tax" in negative[0]["message"], found)
+        _, found = findings(invoice("C-1", kind="credit_note", tax=-500, total=500))
+        self.assertNotIn("INV-NEGATIVE", {f["check"] for f in found})
+
+    def test_numbers_that_differ_only_by_spaces_are_duplicates(self):
+        _, found = findings(invoice("T-0001"), invoice("T-0001 "))
+        self.assertIn("INV-DUP-NUMBER", {f["check"] for f in found})
+
+    def test_non_ascii_digits_in_a_number_are_reported(self):
+        odd = "T-０００１"
+        _, found = findings(invoice(odd), invoice("T-0001"))
+        hits = [f for f in found if f["check"] == "INV-NUMBER" and f["record"] == odd]
+        self.assertTrue(hits and "non-ASCII digits" in hits[0]["message"], found)
+
+
 class Cli(unittest.TestCase):
     def test_clean_export_exits_0(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -287,8 +306,8 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, 1)
         lines = out.replace("\r\n", "\n").splitlines()  # splitlines also breaks on \x85,  , \r and \x0b
         self.assertEqual([line for line in lines if line.startswith("findings:")],
-                         ["findings: 5 (critical 0, high 5, medium 0)"])
-        self.assertEqual(len(lines), 6)
+                         ["findings: 6 (critical 0, high 6, medium 0)"])  # the last id also ends in a space
+        self.assertEqual(len(lines), 7)
         for escaped in ("x\\nfindings: 0 (critical 0, high 0, medium 0)", "y\\u2028findings", "z\\x85findings",
                         "w\\rfindings", "v\\x00\\x7f\\x1b\\x0b\\u2029"):
             self.assertIn(escaped, out)

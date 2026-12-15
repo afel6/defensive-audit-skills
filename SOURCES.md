@@ -1,6 +1,6 @@
 # Sources and licences
 
-Nothing third-party is copied or bundled here: no code, data, rule bodies or standards text. The skills link to the sources below and cite identifiers from them (CVE, ASVS, ATT&CK, CWE and OWASP API IDs). Each source stays under its own terms.
+Nothing third-party is copied or bundled here: no code, data, rule bodies or standards text. The skills link to the sources below and cite identifiers from them (CVE, ASVS, ATT&CK, CWE and OWASP API IDs). They also reproduce MITRE CWE entry names and a few ATT&CK technique and tactic names, under MITRE's terms; the notices are in NOTICE. Each source stays under its own terms.
 
 Each entry is one top-level bullet, in the format of the `how-to-build-a-skill` standard. It gives the link, the licence or terms, how the source is used, `Cited in:` with the skills or files that cite it, and its verification status. Every URL in the skills, the README and the NOTICE must have an entry; `tests/test_repo.py` checks that, and the CI job `skill-build-standard` checks the GitHub links (SBC-11).
 
@@ -10,10 +10,11 @@ Licences were checked at the source's own site, its LICENSE file or GitHub's lic
 
 - **Agent Skills specification**
   https://agentskills.io/specification
-  Licence: Apache-2.0 (the agentskills/agentskills repository).
-  Use: the folder layout and frontmatter fields; nothing copied.
+  Licence: CC-BY-4.0 for the specification text (agentskills/agentskills docs/LICENSE); the repository's code is Apache-2.0.
+  Use: the folder layout and frontmatter fields; no text copied.
   Cited in: `README`.
-  Status: verified 2026-12-14 (repo LICENSE).
+  Status: corrected 2026-12-15 (upstream README licence section and docs/LICENSE); the 2026-12-14 record named the code licence only.
+  Primary source: https://github.com/agentskills/agentskills (README "License" and docs/LICENSE), read 2026-12-15: "Documentation is licensed under CC-BY-4.0".
 - **NIST SP 800-61 Rev. 3, incident response**
   https://csrc.nist.gov/pubs/sp/800/61/r3/final
   Licence: public domain in the United States (a U.S. Government work); NIST asks for attribution, given in NOTICE.
@@ -34,40 +35,46 @@ Licences were checked at the source's own site, its LICENSE file or GitHub's lic
   Status: verified 2026-12-14.
 - **FIRST EPSS**
   https://www.first.org/epss/
-  Terms: no formal licence; free to use, and FIRST asks for attribution, given in NOTICE and in the skill.
-  Use: exploit-likelihood context in dependency triage.
+  Terms: no formal licence. FIRST's FAQ (https://www.first.org/epss/faq) says EPSS is free to use and that attribution is requested when EPSS data is used in publications or products.
+  Use: exploit-likelihood context in dependency triage. No EPSS data is included.
   Cited in: `dependency-vulnerability-triage`, `NOTICE`.
-  Status: verified 2026-12-14 (EPSS FAQ).
+  Status: verified 2026-12-15 (EPSS FAQ; the Get the Data page gives no attribution format in its HTML).
+  Primary source: https://www.first.org/epss/faq, read 2026-12-15: "Attribution is requested when EPSS data is used in publications or products."
 - **MITRE ATT&CK**
   https://attack.mitre.org/
   Terms: MITRE terms of use, a royalty-free licence (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/); copyright and trademark notice in NOTICE.
-  Use: technique IDs only, such as T1110 and T1566.
+  Use: technique IDs such as T1110 and T1566, and a few names used as labels (the techniques Brute Force, Password Spraying and Phishing, and the tactic in the Sigma example tag); no descriptions. MITRE's copyright designation and licence are reproduced in NOTICE, as the terms require for any copy.
   Cited in: `alert-and-auth-log-triage`, `phishing-triage`, `sigma-detection-authoring`.
-  Status: verified 2026-12-14.
+  Status: verified 2026-12-15 (terms of use and technique pages).
+  Primary source: https://attack.mitre.org/resources/legal-and-branding/terms-of-use/, read 2026-12-15: "is authorized provided that you reproduce MITRE's copyright designation and this license".
 - **OWASP ASVS 5.0.0**
   https://github.com/OWASP/ASVS
   Licence: CC BY-SA 4.0.
   Use: requirement IDs only (`v5.0.0-1.2.5`); no requirement text.
   Cited in: `secure-code-review`.
   Status: verified 2026-12-14 (repo LICENSE.md).
+  Primary source: https://github.com/OWASP/ASVS/blob/master/LICENSE.md, read 2026-12-15: "Attribution-ShareAlike 4.0 International".
 - **OWASP API Security Top 10 2023**
   https://api-security.owasp.org/editions/2023/en/0x11-t10
   Licence: CC BY-SA 4.0. It is stated on the project page https://owasp.org/www-project-api-security/ and in the repository LICENSE.
-  Use: risk IDs and names only (API1, API3, API4, API5 and API6 of 2023); no text. (c) OWASP API Security Project team.
+  Use: risk IDs only (API1, API3, API4, API5 and API6 of 2023), each with a link; no risk names and no text. (c) OWASP API Security Project team.
   Cited in: `ownership-authorisation-review`, `refund-controls-review`, `quota-enforcement-review`.
   Status: verified 2026-12-15 (official edition page, project page and repo LICENSE).
+  Primary source: https://github.com/OWASP/API-Security/blob/master/LICENSE, read 2026-12-15: "Creative Commons Attribution-ShareAlike 4.0 International Public License".
 - **MITRE CWE entries**
   https://cwe.mitre.org/data/definitions/639.html, https://cwe.mitre.org/data/definitions/862.html, https://cwe.mitre.org/data/definitions/863.html, https://cwe.mitre.org/data/definitions/362.html, https://cwe.mitre.org/data/definitions/367.html, https://cwe.mitre.org/data/definitions/770.html, https://cwe.mitre.org/data/definitions/347.html, https://cwe.mitre.org/data/definitions/345.html, https://cwe.mitre.org/data/definitions/681.html, https://cwe.mitre.org/data/definitions/1339.html, https://cwe.mitre.org/data/definitions/837.html
   Terms: MITRE CWE terms of use, a royalty-free licence (https://cwe.mitre.org/about/termsofuse.html); copyright and trademark notice in NOTICE.
-  Use: CWE IDs and entry names only, each name read from its own entry page; no CWE text.
+  Use: CWE IDs, each with its entry name read from its own entry page; no other CWE text. The terms make any copy conditional on MITRE's copyright designation and licence, both reproduced in NOTICE.
   Cited in: `ownership-authorisation-review` (639, 862, 863), `money-handling-review` (1339, 681, 362, 837), `invoice-integrity-review` (1339), `payment-integration-review` (347, 345, 837), `refund-controls-review` (837, 367, 863), `quota-enforcement-review` (770, 367).
   Status: verified 2026-12-15 (each entry page and the terms page).
+  Primary source: https://cwe.mitre.org/about/termsofuse.html, read 2026-12-15: "authorized on the condition that you reproduce MITRE’s copyright designation and this license".
 - **ISO 4217, currency codes**
   https://www.iso.org/standard/64758.html
-  Terms: ISO copyright; reproduction needs ISO's permission.
-  Use: named only, to say that the checkers test the shape of a code, not its membership. No ISO text, tables or code lists.
+  Terms: ISO copyright. SIX, the maintenance agency, publishes the code lists free of charge, but its website terms give content for personal and information use only and forbid reproduction.
+  Use: named only; the checkers test the shape of a code, not its membership. Examples and tests use four codes (EUR, USD, JPY, GBP) as sample identifiers; no ISO text, code list, table or minor-unit data.
   Cited in: `money-handling-review`, `invoice-integrity-review`.
-  Status: not fully verified. iso.org refused automated fetches (HTTP 403); the title and URL come from an iso.org search result. A person should re-check the page in a browser.
+  Status: iso.org not verifiable (HTTP 403 on 2026-12-14 and 2026-12-15); SIX pages read 2026-12-15.
+  Primary source: https://www.six-group.com/en/products-services/financial-information/data-standards.html, read 2026-12-15: "make them available online and free of charge"; https://www.six-group.com/en/services/legal/terms-and-conditions/terms-of-use.html, read 2026-12-15: "may not be reproduced or reused in any way". iso.org: HTTP 403.
 - **Sigma specification**
   https://github.com/SigmaHQ/sigma-specification
   Licence: public domain.
@@ -122,9 +129,10 @@ Licences were checked at the source's own site, its LICENSE file or GitHub's lic
   Status: verified 2026-12-14 (GitHub licence API).
 - **sigma-cli**
   https://github.com/SigmaHQ/sigma-cli
-  Licence: LGPL-2.1.
+  Licence: LGPL-2.1-or-later (its pyproject.toml).
   Cited in: `sigma-detection-authoring`.
   Status: verified 2026-12-14 (GitHub licence API).
+  Primary source: https://github.com/SigmaHQ/sigma-cli/blob/main/pyproject.toml, read 2026-12-15: "LGPL-2.1-or-later" (its license field).
 
 The skills also name standard system tools as the operating system ships them: curl, OpenSSL, dig, sha256sum and certutil.
 
@@ -159,7 +167,14 @@ The skills also name standard system tools as the operating system ships them: c
 
 - **CIS Critical Security Controls v8.1**. Licence: CC BY-NC-ND 4.0. Not cited: the NonCommercial and NoDerivatives terms do not fit an Apache-2.0 repo.
 - **OWASP Top 10:2025**. Licence: the repo says CC BY-SA 4.0 and the site footer says CC BY 3.0. Not cited until OWASP resolves the conflict.
-- **SigmaHQ detection rules**. Licence: DRL 1.1. No rule is copied; the skill tells users to keep authors and links if they adapt one.
+  Primary source: https://top10.owasp.org/2025/, read 2026-12-15: "licensed under a Creative Commons Attribution 3.0 Unported License"; https://github.com/OWASP/Top10/blob/master/LICENSE, read 2026-12-15: "Creative Commons Attribution-ShareAlike 4.0 International Public License".
+- **SigmaHQ detection rules (Detection Rule License 1.1)**
+  https://github.com/SigmaHQ/Detection-Rule-License
+  Licence: DRL 1.1 (SPDX DRL-1.1), which its README says is based on the MIT License. Shared rules keep their author, a link to the rule and a DRL notice with its text or link; alerts built from matches keep the author.
+  Use: no rule copied; the skill tells owners what an adapted rule must keep.
+  Cited in: `sigma-detection-authoring`.
+  Status: verified 2026-12-15 (LICENSE.Detection.Rules.md and README).
+  Primary source: https://github.com/SigmaHQ/Detection-Rule-License, read 2026-12-15: "indicate the Rules are licensed under this Detection Rule License".
 - **testssl.sh**. Licence: GPL-2.0. Not named in the skills: a default run sends vulnerability probes and many connections, which is too active for a passive TLS check.
 - **YARA and YARA-X**. Licence: BSD-3-Clause. Not needed (no malware-analysis skill).
 - **MITRE D3FEND**. Terms: MITRE terms of use. Not needed.

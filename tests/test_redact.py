@@ -1,5 +1,7 @@
+import hashlib
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 from helpers import REDACT, load, run
@@ -15,6 +17,35 @@ FAKE = {
     "stripe-live-key": "sk" + "_live_" + "Z" * 24,
     "jwt": "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "JzdWIiOiIxMjM0In0." + "c2lnbmF0dXJlX3ZhbHVl",
 }
+SECRET = "Zq9" + "xW4" * 6  # a made-up value, built at run time
+# (line, the part that must not survive); header, query-string, assigned and prefixed token formats.
+FORMATS = [
+    ("Cookie: sessionid=" + SECRET, SECRET),
+    ("set-cookie: __Host-session=" + SECRET + "; Path=/; Secure", SECRET),
+    ("Authorization: Basic " + SECRET + "==", SECRET),
+    ("Authorization: Token " + SECRET, SECRET),
+    ("X-Session-Token: " + SECRET, SECRET),
+    ("DefaultEndpointsProtocol=https;AccountName=demo;AccountKey=" + SECRET + "==;", SECRET),
+    ("https://store.example.com/c?sv=2022&sig=" + SECRET + "%3D", SECRET),
+    ('{"SessionToken": "' + SECRET + '"}', SECRET),
+    ('{"refresh_token": "' + SECRET + '"}', SECRET),
+    ('token = "' + SECRET + '"', SECRET),
+    ("https://api.example.com/v1?token=" + SECRET, SECRET),
+    ('passphrase: "' + SECRET + '"', SECRET),
+    ("login?user=demo&password%3D" + SECRET, SECRET),
+    ("password=Bearer-" + SECRET, SECRET),
+    ("password=bearer." + SECRET, SECRET),
+    ("key " + "sk-" + "ant-api03-" + SECRET + "AbC", SECRET),
+    ("key " + "sk-" + "proj-" + SECRET + "AbC", SECRET),
+    ("key " + "gl" + "pat-" + SECRET, SECRET),
+    ("key " + "np" + "m_" + "a1B2c3D4" * 4 + "e5F6", "a1B2c3D4" * 4),
+    ("key " + "S" + "G." + SECRET + "." + SECRET, SECRET),
+    ("key " + "wh" + "sec_" + SECRET, SECRET),
+    ("key " + "sk" + "_test_" + SECRET, SECRET),
+    ("hook " + "https://hooks." + "slack.com/services/T0000/B0000/" + SECRET, SECRET),
+    ("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\n" + SECRET
+     + "\nPrivate-MAC: " + "ab12" * 8, SECRET),
+]
 
 
 class Redact(unittest.TestCase):
@@ -68,7 +99,7 @@ class Redact(unittest.TestCase):
             "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----",
             "https://svc:pw12345@db.example.com/", "Bearer abcdefghijklmnop1234", 'password: "correct horse battery"',
             "secret='abcdefgh'", "api_key=abcdefgh", "mail jane.doe@corp.example.org",
-        ]
+        ] + [line for line, _ in FORMATS]
         for sample in samples:
             once, first = rd.redact(sample)
             self.assertGreater(sum(first.values()), 0, sample)
@@ -101,6 +132,27 @@ class Redact(unittest.TestCase):
         hostile = "x_secret_" * 455 + " " + "a." * 2000 + "@" + " " + "-" * 4000 + " " + "a@" * 2000
         text, _ = rd.redact(hostile)
         self.assertEqual(len(text.split()), 4)
+        for line in ("Cookie:" + " " * 4000 + "x", "x-" + "token-" * 2000, "Authorization:" + " " * 4000 + "basic",
+                     "?sig=" * 3000, "PuTTY-User-Key-File-1:" * 1000):
+            rd.redact(line)
+
+    def test_header_and_token_formats_are_masked(self):
+        for line, secret in FORMATS:
+            text, counts = rd.redact(line)
+            self.assertGreaterEqual(sum(counts.values()), 1, line)
+            self.assertNotIn(secret, text, line)
+
+    def test_new_formats_leave_benign_text_alone(self):
+        for line in ("tokenizer = load_model()", "password: none", "the token budget is 4",
+                     "Authorization: Bearer [REDACTED:bearer-token:0123abcd]"):
+            self.assertEqual(rd.redact(line), (line, Counter()), line)
+
+    def test_fingerprints_are_keyed_per_run(self):
+        self.assertNotIn(hashlib.sha256(b"summer2024").hexdigest()[:8], rd._tag("assigned-secret", "summer2024"))
+        first = run(REDACT, stdin="DB_PASSWORD=summer2024")[1]
+        second = run(REDACT, stdin="DB_PASSWORD=summer2024")[1]
+        self.assertIn("[REDACTED:assigned-secret:", first)
+        self.assertNotEqual(first, second)
 
     def test_long_values_are_redacted_whole(self):
         long_value = "Q" * 600
@@ -193,6 +245,16 @@ class Cli(unittest.TestCase):
             self.assertIn("café owner [REDACTED:email:", out)
             self.assertEqual(run(REDACT, Path(tmp) / "missing.txt")[0], 2)
 
+    def test_bomless_utf16_and_utf32_are_refused(self):
+        evidence = "db_password=" + "Hunter22" + "Secret"
+        with tempfile.TemporaryDirectory() as tmp:
+            for encoding in ("utf-16-le", "utf-16-be", "utf-32-le"):
+                path = Path(tmp) / f"{encoding}.txt"
+                path.write_bytes(evidence.encode(encoding))
+                code, _, err = run(REDACT, "--check", path)
+                self.assertEqual(code, 2, encoding)
+                self.assertIn("cannot read the input as text", err)
+
     def test_utf16_evidence_is_decoded(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "powershell-output.txt"
@@ -203,7 +265,7 @@ class Cli(unittest.TestCase):
             self.assertIn("[REDACTED:aws-access-key-id:", out)
 
     def test_a_redacted_report_passes_the_check(self):
-        redacted, _ = rd.redact("\n".join(f"found {value}" for value in FAKE.values()))
+        redacted, _ = rd.redact("\n".join([f"found {value}" for value in FAKE.values()] + [l for l, _ in FORMATS]))
         self.assertEqual(run(REDACT, "--check", stdin=redacted)[0], 0)
 
 

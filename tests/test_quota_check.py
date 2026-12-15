@@ -47,6 +47,22 @@ class Checks(unittest.TestCase):
         # A repeated id is double metering: it is reported as QTA-DUP and counted once, not summed again.
         self.assertEqual(records([event("a", 60), event("a", 60), event("b", 40)], "QTA-OVER"), [])
 
+    def test_usage_ids_repeat_only_within_a_tenant(self):
+        limits = [{**HOURLY, "tenant": "t1", "limit": 10}, {**HOURLY, "tenant": "t2", "limit": 10}]
+        usage = [event("u1", 5, tenant="t1"), event("u1", 11, tenant="t2")]
+        self.assertEqual(records(usage, "QTA-OVER", limits), ["t2/api_calls@2026-12-15T10Z"])
+        self.assertEqual(records(usage, "QTA-DUP", limits), [])
+        self.assertEqual(records([event("u1", 1, tenant="t1"), event("u1", 1, tenant="t1")], "QTA-DUP", limits), ["u1"])
+
+    def test_usage_ids_repeat_only_within_a_metric(self):
+        # The same id under a second metric of the same tenant is its own event: not QTA-DUP, and summed there.
+        # storage is 6 + 5 = 11 over its limit of 10 only when the event that reuses u1 is counted.
+        limits = [{**HOURLY, "tenant": "t1", "limit": 10}, {**HOURLY, "tenant": "t1", "metric": "storage", "limit": 10}]
+        usage = [event("u1", 5, tenant="t1"), event("u1", 6, tenant="t1", metric="storage"),
+                 event("u2", 5, tenant="t1", metric="storage")]
+        self.assertEqual(records(usage, "QTA-DUP", limits), [])
+        self.assertEqual(records(usage, "QTA-OVER", limits), ["t1/storage@2026-12-15T10Z"])
+
     def test_bad_events_and_missing_limits(self):
         good = [event("ok-1", 1), event("ok-2", 5, "2026-12-15T15:35:00+05:30")]
         for name in ("QTA-NONPOSITIVE", "QTA-DUP", "QTA-NO-LIMIT", "QTA-BAD-TIME"):
@@ -113,6 +129,12 @@ class Cli(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_partly_empty_exports_still_run(self):
+        path = Path(self.dir) / "no-usage.json"
+        path.write_text(json.dumps({"limits": [HOURLY], "usage": []}), encoding="utf-8")
+        code, _, err = run(QUOTA_CHECK, path)
+        self.assertEqual(code, 0, err)
 
     def assert_bad_input(self, *args):
         code, out, err = run(QUOTA_CHECK, *args)

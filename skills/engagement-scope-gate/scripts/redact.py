@@ -6,21 +6,22 @@ Usage:
   python redact.py --check [FILE]  print only the counts; exit 1 if anything would be redacted, else 0
   python redact.py --self-test     run the built-in cases
 
-Exit 2: the input is missing, empty, a folder, or not text (UTF-8, or UTF-16/UTF-32 with a byte-order mark). The gate
-fails closed: it never certifies input it could not read.
+Exit 2: the input is missing, empty, a folder, or not text (UTF-8, or UTF-16/UTF-32 with a byte-order mark; a NUL
+byte without a byte-order mark is refused). The gate fails closed: it never certifies input it could not read.
 
-Each match becomes [REDACTED:<kind>:<fp>], where <fp> is the first 8 hex digits of the value's SHA-256: two findings
-can be tied to the same secret without showing it. Email addresses keep their domain. Card numbers are redacted only
-when they pass the Luhn check, IBANs only when they pass the mod-97 check. Text inside an existing [REDACTED:...] tag is
+Each match becomes [REDACTED:<kind>:<fp>], where <fp> is an 8-hex-digit HMAC under a key made fresh for each run:
+findings can be tied together within one run, never across runs, and a short value cannot be recovered from its tag.
+Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they pass the mod-97 check. Text inside an existing [REDACTED:...] tag is
 never redacted again, so a redacted report passes --check. Standard library only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret, personal data or
 financial data.
 """
 import argparse
 import codecs
-import hashlib
+import hmac
 import io
 import re
+import secrets
 import sys
 from collections import Counter
 
@@ -28,7 +29,9 @@ TAG = re.compile(r"(\[REDACTED:[a-z0-9-]+:[0-9a-f]{8}\])")
 # A key name such as DB_PASSWORD or aws_secret_access_key: one name token of at most 80 characters that holds a key
 # word. It may start only where a token starts, and the lookahead is bounded, so the scan stays linear on long input.
 KEY = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token"
-       r"|auth[_-]?token))[A-Za-z0-9_-]{1,80}[\"']?\s*[:=]\s*")
+       r"|auth[_-]?token|token(?![A-Za-z])|passphrase|account[_-]?key|shared[_-]?access[_-]?key))[A-Za-z0-9_-]{1,80}"
+       r"[\"']?\s*(?:[:=]|%3[dD])\s*")
+_RUN_KEY = secrets.token_bytes(32)  # fresh for each run: a tag never matches across runs
 
 
 def luhn_ok(text):
@@ -56,7 +59,8 @@ def iban_ok(text):
 PATTERNS = (
     # A block cut off before its END line is redacted to the end of the text: over-redacting is the safe failure.
     ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
-                               r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S), None),
+                               r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)"
+                               r"|PuTTY-User-Key-File-\d+:.*?(?:Private-MAC:[ \t]*\S+|\Z)", re.S), None),
     ("aws-access-key-id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), None),
     ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"), None),
     ("slack-token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), None),
@@ -64,12 +68,24 @@ PATTERNS = (
     ("stripe-live-key", re.compile(r"\b[rs]k_live_[0-9A-Za-z]{16,}"), None),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), None),
     ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)"), None),
+    ("api-token", re.compile(r"\b(?:sk-(?:ant|proj)-[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}"
+                             r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9+/=]{16,}"
+                             r"|[rs]k_test_[0-9A-Za-z]{16,})"), None),
+    ("webhook-url", re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"), None),
+    ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[ \t]*:[ \t]*(?:basic|token|digest|negotiate|ntlm)"
+                               r"[ \t]+(?P<v>\S{6,})"), None),
+    # The value starts at a non-space, so the label before an existing tag is never tagged again.
+    ("session-header", re.compile(r"(?im)^[ \t]*(?:(?:set-)?cookie|x-[a-z0-9-]*(?:token|session|auth)[a-z0-9-]*)"
+                                  r"[ \t]*:[ \t]*(?P<v>\S[^\n]*)"), None),
+    ("url-secret", re.compile(r"(?<=[?&]sig=)(?P<v>[^&\s\"']{6,})"), None),
     ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)"), None),
     ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,}(?!\d)"), luhn_ok),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,}\b"), iban_ok),
     ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,})\""), None),
     ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,})'"), None),
-    ("assigned-secret", re.compile(KEY + r"(?P<v>[^\s\"',;]{6,})"), None),
+    # "token: Bearer <value>": the bearer value is the secret and is already tagged; the word Bearer and its space are
+    # not. A value that only starts with the word, such as Bearer-<value>, is still masked.
+    ("assigned-secret", re.compile(KEY + r"(?!bearer\s)(?P<v>[^\s\"',;]{6,})"), None),
     # The local part of an address is personal data; the domain stays for triage. A git@host: SSH remote is not an address.
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
                          r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"), None),
@@ -87,11 +103,14 @@ def decode(data):
     for bom, encoding in BOMS:
         if data.startswith(bom):
             return data.decode(encoding)
+    if b"\x00" in data:
+        at = data.index(b"\x00")
+        raise UnicodeDecodeError("utf-8", data, at, at + 1, "NUL byte: UTF-16 or UTF-32 without a byte-order mark")
     return data.decode("utf-8")
 
 
 def _tag(kind, value):
-    return f"[REDACTED:{kind}:{hashlib.sha256(value.encode('utf-8')).hexdigest()[:8]}]"
+    return f"[REDACTED:{kind}:{hmac.new(_RUN_KEY, value.encode('utf-8'), 'sha256').hexdigest()[:8]}]"
 
 
 # Length in characters (separators left out) that a number of each kind can have.
@@ -166,6 +185,13 @@ def self_test():
     def kinds(text):
         return redact(text)[1]
 
+    def refused(data):
+        try:
+            decode(data)
+        except UnicodeDecodeError:
+            return True
+        return False
+
     once = redact(f"key {aws} card {card}")[0]
     cases = [
         ("an access key is masked", kinds(f"key {aws}")["aws-access-key-id"] == 1),
@@ -180,6 +206,7 @@ def self_test():
         ("a quoted password is masked whole", "horse" not in redact('password: "correct horse"')[0]),
         ("redaction is idempotent", redact(once) == (once, Counter())),
         ("plain text is left alone", redact("nothing secret here") == ("nothing secret here", Counter())),
+        ("a BOM-less UTF-16 input is refused", refused("plain text".encode("utf-16-le"))),
     ]
     failed = [name for name, ok in cases if not ok]
     print(f"self-test: {len(cases) - len(failed)} of {len(cases)} cases passed"

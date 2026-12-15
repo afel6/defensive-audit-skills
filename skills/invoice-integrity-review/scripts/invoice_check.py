@@ -17,7 +17,9 @@ string such as "1.25"; anything else is INV-NUMBER. A value of 10^18 or more eit
 finding (a JSON integer of over 18 digits is never read as an int). Arithmetic that needs a bad value is skipped.
 INV-LINE-MATH fires when the line total is more than half a minor unit from quantity times unit price, so a total
 rounded to the nearest whole minor unit passes (half-up or half-even). A missing series counts as "".
-Duplicates are keyed on (series, number). A sequence is the numbers that share a series and the text before their
+Duplicates are keyed on (series, number), with the number compared without surrounding spaces; a number with
+surrounding spaces or non-ASCII digits is INV-NUMBER. An invoice (not a credit note) with a negative total or negative
+tax is INV-NEGATIVE. A sequence is the numbers that share a series and the text before their
 trailing integer, so 2025-0099 then 2026-0001 is a yearly reset, not a gap. Two different numbers with the same
 sequence integer (F-1 and F-0001) are INV-DUP-NUMBER.
 
@@ -26,7 +28,8 @@ INV-SUBTOTAL (HIGH), INV-TOTAL (HIGH), INV-INTEGER (HIGH), INV-NUMBER (HIGH), IN
 INV-NEGATIVE (MEDIUM). Text output escapes every non-printable character, so export data cannot drive the terminal.
 
 Exit 0: no findings. Exit 1: findings. Exit 2: bad input, as one line on stderr: no path, a missing path, a folder,
-an empty file, bytes that are not UTF-8, invalid or too deeply nested JSON, or JSON not of the shape above (the top
+an empty file, bytes that are not UTF-8, invalid or too deeply nested JSON, a repeated JSON key, or JSON not of
+the shape above (the top
 level is not an object, "invoices" is not a non-empty list, an invoice or a line is not an object, "lines" is not a
 list, "type" is not invoice or credit_note, "number" is not a non-empty string or an integer, "series" is not a string).
 """
@@ -60,6 +63,16 @@ class OutOfRange(str):
 
 def read_int(text):  # json parse_int; a minus does not count as a digit
     return int(text) if len(text.lstrip("-")) <= 18 else OutOfRange(text)
+
+
+def _unique_keys(pairs):
+    """json object_pairs_hook: a repeated key is an error, never last-one-wins (it would hide the first value)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
 
 
 def is_int(value):
@@ -130,7 +143,11 @@ def check(export):
 
     for inv in invoices_of(export):
         record, series = str(inv["number"]), inv.get("series", "")
-        counts[(series, record)] = counts.get((series, record), 0) + 1
+        counts[(series, record.strip())] = counts.get((series, record.strip()), 0) + 1
+        if record != record.strip():
+            add("INV-NUMBER", record, "number has surrounding spaces")
+        if any(ch.isdigit() and not ch.isascii() for ch in record):
+            add("INV-NUMBER", record, "number holds non-ASCII digits")
         trailing = TRAILING.search(record)
         if trailing:  # one sequence per series and text before the trailing digits (a yearly reset starts anew)
             seen = sequences.setdefault((series, record[:trailing.start()]), {})
@@ -168,6 +185,9 @@ def check(export):
         if inv["type"] == "invoice" and total_ok and total < 0:
             add("INV-NEGATIVE", record,
                 f"an invoice with a negative total ({total}); a correction should be issued as a credit note")
+        if inv["type"] == "invoice" and tax_ok and tax < 0:
+            add("INV-NEGATIVE", record,
+                f"an invoice with negative tax ({tax}); a correction should be issued as a credit note")
 
     for (series, record), count in counts.items():
         if count > 1:
@@ -203,7 +223,7 @@ def load_export(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        return json.loads(text, parse_int=read_int)
+        return json.loads(text, parse_int=read_int, object_pairs_hook=_unique_keys)
     except (RecursionError, ValueError) as err:  # deep nesting raises RecursionError, bad JSON a ValueError
         reason = "JSON nested too deeply" if isinstance(err, RecursionError) else f"not valid JSON: {err}"
         raise ValueError(f"{path} is {reason}") from None
@@ -255,6 +275,8 @@ def self_test():
         ("a line in another currency", ids(variant(line={"currency": "USD"})) == {"INV-CURRENCY"}),
         ("a negative invoice should be a credit note", ids(variant(**negative)) == {"INV-NEGATIVE"}),
         ("a negative credit note is fine", ids(variant(type="credit_note", **negative)) == set()),
+        ("negative tax on an invoice is a finding", "INV-NEGATIVE" in ids(variant(tax=-100, total=400))),
+        ("a number with surrounding spaces is a duplicate", "INV-DUP-NUMBER" in ids(good, variant("T-0001 "))),
         ("an empty export is refused", rejects({"invoices": []})),
         ("an unknown type is refused", rejects({"invoices": [variant(type="quote")]})),
     ]

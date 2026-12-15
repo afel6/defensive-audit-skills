@@ -13,7 +13,8 @@ Usage:
   python money_check.py ledger.json --json
   python money_check.py --self-test
 Exit 0: no findings. Exit 1: findings. Exit 2: bad input (a missing path, a folder, an empty file, bytes that are
-not UTF-8, invalid JSON, or JSON that is not a non-empty entries list), as one line on stderr.
+not UTF-8, invalid JSON, a repeated JSON key, JSON that is not a non-empty entries list, or transaction_id values
+that mix numbers and strings, so 1 and "1" can never pass as one balanced transaction), as one line on stderr.
 Checks:
   MNY-BALANCE   CRITICAL  a transaction's entries do not sum to zero in one of its currencies
   MNY-INTEGER   HIGH      an amount that is not an integer (a float, string, bool or nothing is a finding),
@@ -49,6 +50,16 @@ def parse_int(text):
     return OutOfRange(text) if len(text.lstrip("-")) > 18 else int(text)
 
 
+def _unique_keys(pairs):
+    """json object_pairs_hook: a repeated key is an error, never last-one-wins (it would hide the first value)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def is_int(value):
     """True for a JSON integer. bool is an int in Python but never an amount or an ID."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -68,6 +79,8 @@ def entries_of(data):
             value = entry.get(key)
             if not (is_int(value) or isinstance(value, str) and value.strip()):
                 raise ValueError(f"entry {number} has no usable '{key}' (a non-empty string or an integer)")
+    if len({isinstance(entry["transaction_id"], str) for entry in entries}) > 1:
+        raise ValueError('transaction_id mixes numbers and strings (such as 1 and "1"): export one type')
     return entries
 
 
@@ -85,7 +98,7 @@ def load(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        data = json.loads(text, parse_int=parse_int)
+        data = json.loads(text, parse_int=parse_int, object_pairs_hook=_unique_keys)
     except ValueError as err:
         raise ValueError(f"{path} is not valid JSON: {err}") from None
     except RecursionError:
@@ -173,6 +186,8 @@ def self_test():
 
     cases = [
         ("a balanced ledger has no findings", found(good) == set()),
+        ("mixed transaction_id types are refused", rejects({"entries": [{**good[0], "transaction_id": 1},
+                                                                        {**good[1], "transaction_id": "1"}]})),
         ("an unbalanced transaction is a finding", ("MNY-BALANCE", "t1") in found([good[0], {**good[1], "amount": -1249}])),
         ("balance is per currency", ("MNY-BALANCE", "t1") in found([good[0], {**good[1], "currency": "USD"}])),
         ("a float amount is a finding", ("MNY-INTEGER", "e1") in found([{**good[0], "amount": 12.5}, good[1]])),

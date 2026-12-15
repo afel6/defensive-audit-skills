@@ -80,6 +80,16 @@ class Checks(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_mixed_transaction_id_types_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(MONEY_CHECK, write(tmp, {"entries": [entry("e1", 1, 100), entry("e2", "1", -100)]}))
+            self.assertEqual(code, 2, out)
+            self.assertIn("transaction_id", err)
+            self.assertIn("one type", err)
+            for txs in ((1, 1), ("1", "1")):
+                ledger = {"entries": [entry("e1", txs[0], 100), entry("e2", txs[1], -100)]}
+                self.assertEqual(run(MONEY_CHECK, write(tmp, ledger))[0], 0, txs)
+
     def test_clean_export_exits_0(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, out, err = run(MONEY_CHECK, write(tmp, CLEAN))

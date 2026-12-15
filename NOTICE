@@ -3,27 +3,43 @@ Copyright 2026 Raouf (afel6)
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This product contains no third-party code, data, rules or standards text. Its skills link to the sources listed in
-SOURCES.md and cite identifiers from them; each source stays under its own terms. Attributions:
+This product contains no third-party code, data, rules or standards text. Beyond identifiers, it reproduces only
+MITRE CWE entry names and a few ATT&CK technique and tactic names, under MITRE's terms, with the notices below. Its
+skills link to the sources listed in SOURCES.md; each source stays under its own terms. Attributions:
 
-- MITRE ATT&CK: the skills cite ATT&CK technique IDs and link to attack.mitre.org; no ATT&CK content is reproduced.
-  ATT&CK is (c) The MITRE Corporation and is used under MITRE's terms of use. MITRE ATT&CK and ATT&CK are
-  registered trademarks of The MITRE Corporation.
+- MITRE ATT&CK: the skills cite ATT&CK technique IDs, use a few ATT&CK technique and tactic names as labels (Brute
+  Force, Password Spraying, Phishing; the tactic in a Sigma example tag), and link to attack.mitre.org; no ATT&CK
+  descriptions are reproduced.
+  © 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation.
+  Licence (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/): The MITRE Corporation (MITRE) hereby
+  grants you a non-exclusive, royalty-free license to use ATT&CK® for research, development, and commercial
+  purposes. Any copy you make for such purposes is authorized provided that you reproduce MITRE's copyright
+  designation and this license in any such copy.
+  MITRE ATT&CK and ATT&CK are registered trademarks of The MITRE Corporation.
 - NIST SP 800-61 Rev. 3, "Incident Response Recommendations and Considerations for Cybersecurity Risk Management"
   (NIST, April 2025, doi:10.6028/NIST.SP.800-61r3): a U.S. Government work; the incident-containment skill follows
   its phase structure.
 - CISA Known Exploited Vulnerabilities catalog: published by the Cybersecurity and Infrastructure Security Agency
   under CC0 1.0. The repository's test fixture is synthetic and contains no CISA data.
-- EPSS (Exploit Prediction Scoring System) is published by FIRST at https://www.first.org/epss/. FIRST asks for
-  attribution when EPSS data is used; the dependency-vulnerability-triage skill asks reports to credit FIRST.
+- EPSS (Exploit Prediction Scoring System) is published by FIRST at https://www.first.org/epss/. No EPSS data is
+  included. FIRST requests attribution when EPSS data is used in publications or products, so the
+  dependency-vulnerability-triage skill asks reports to credit FIRST.
 - OWASP Application Security Verification Standard 5.0.0 (CC BY-SA 4.0): cited by requirement ID only; no
   requirement text is reproduced.
 - Sigma specification (public domain): the example rule in sigma-detection-authoring is original.
-- OWASP API Security Top 10 2023 (CC BY-SA 4.0, (c) OWASP API Security Project team): cited by risk ID and name only;
-  no text is reproduced.
-- MITRE CWE: the skills cite CWE IDs and entry names and link to cwe.mitre.org; no CWE content is reproduced. CWE is
-  (c) The MITRE Corporation and is used under MITRE's CWE terms of use. CWE is a trademark of The MITRE Corporation.
-- ISO 4217 (currency codes) and ISO 13616 (IBAN) are named only; no ISO text is reproduced.
+- OWASP API Security Top 10 2023 (CC BY-SA 4.0, (c) OWASP API Security Project team): cited by risk ID only, such as
+  API1:2023, with a link; no risk names or text are reproduced.
+- MITRE CWE: the skills cite CWE IDs, each with its entry name and a link to cwe.mitre.org; no other CWE content is
+  reproduced.
+  Copyright © 2006–2026, The MITRE Corporation.
+  Licence (https://cwe.mitre.org/about/termsofuse.html): CWE™ is free to use by any organization or individual for
+  any research, development, and/or commercial purposes, per these CWE Terms of Use. Accordingly, The MITRE
+  Corporation hereby grants you a non-exclusive, royalty-free license to use CWE for research, development, and
+  commercial purposes. Any copy you make for such purposes is authorized on the condition that you reproduce
+  MITRE’s copyright designation and this license in any such copy.
+  CWE is a trademark of The MITRE Corporation.
+- ISO 4217 (currency codes) and ISO 13616 (IBAN) are named only. No ISO text, code list or table is reproduced;
+  examples and tests use a few currency codes (EUR, USD, JPY, GBP) as sample identifiers.
 
 Tools named in the skills (gitleaks, osv-scanner, syft, trivy, checkov, sigma-cli) are installed and run
 by the user. None is distributed with this product. Their licences are listed in SOURCES.md.
