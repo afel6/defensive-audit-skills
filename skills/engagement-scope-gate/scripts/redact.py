@@ -32,7 +32,7 @@ KEY = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|sec
 
 
 def luhn_ok(text):
-    digits = re.sub(r"[ -]", "", text)
+    digits = text.replace(" ", "").replace("-", "")
     if not digits.isdigit() or not 13 <= len(digits) <= 19 or len(set(digits)) == 1:
         return False
     total = 0
@@ -65,8 +65,8 @@ PATTERNS = (
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), None),
     ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)"), None),
     ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)"), None),
-    ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,80}(?!\d)"), luhn_ok),
-    ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,34}\b"), iban_ok),
+    ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,}(?!\d)"), luhn_ok),
+    ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,}\b"), iban_ok),
     ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,})\""), None),
     ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,})'"), None),
     ("assigned-secret", re.compile(KEY + r"(?P<v>[^\s\"',;]{6,})"), None),
@@ -94,37 +94,53 @@ def _tag(kind, value):
     return f"[REDACTED:{kind}:{hashlib.sha256(value.encode('utf-8')).hexdigest()[:8]}]"
 
 
-def _longest_valid_run(whole, validator):
-    """(start, end) of the longest run of whole groups in `whole` that passes the validator, or None.
+# Length in characters (separators left out) that a number of each kind can have.
+LENGTHS = {"card-number": (13, 19), "iban": (15, 34)}
 
-    A group starts at a space or a dash, so a quantity, a year or an order number before a card, or a CVV after it,
-    is dropped and the card itself is still found."""
-    spans = [(m.start(), m.end()) for m in GROUP.finditer(whole)]
-    for size in range(len(spans), 0, -1):
-        for first in range(len(spans) - size + 1):
-            start, end = spans[first][0], spans[first + size - 1][1]
-            while start < end and whole[start] in " -":
-                start += 1
-            if validator(whole[start:end]):
-                return start, end
-    return None
+
+def _valid_spans(whole, validator, lengths):
+    """Merged (start, end) spans of every run of whole groups in `whole` that passes the validator.
+
+    A group starts at a space or a dash, so a quantity, a year or a long list of numbers before a card, or a CVV after
+    it, never hides the card. Only runs whose length fits `lengths` are checked, so the work grows with the length of
+    the text, not with its square. Overlapping hits are masked together, so no digit of a valid number stays visible."""
+    low, high = lengths
+    groups = [(m.start(), m.end(), m.group().lstrip(" -")) for m in GROUP.finditer(whole)]
+    hits = []
+    for first, (start, _, _) in enumerate(groups):
+        while whole[start] in " -":
+            start += 1
+        compact = ""  # the run's characters without separators, built one group at a time
+        for index in range(first, len(groups)):
+            _, end, chars = groups[index]
+            compact += chars
+            if len(compact) > high:
+                break
+            if len(compact) >= low and validator(compact):
+                hits.append((start, end))
+    merged = []
+    for start, end in sorted(hits):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone."""
     counts = Counter()
 
-    def replacer(kind, pattern, validator):
+    def replacer(kind, validator):
         def replace(match):
             whole = match.group(0)
             if validator is not None:
-                run = _longest_valid_run(whole, validator)
-                if run is None:
-                    return whole
-                start, end = run
-                counts[kind] += 1
-                # The text on either side may hold another number, such as a second card: scan it again.
-                return pattern.sub(replace, whole[:start]) + _tag(kind, whole[start:end]) + pattern.sub(replace, whole[end:])
+                out, last = [], 0
+                for start, end in _valid_spans(whole, validator, LENGTHS[kind]):
+                    counts[kind] += 1
+                    out += [whole[last:start], _tag(kind, whole[start:end])]
+                    last = end
+                return "".join(out) + whole[last:]
             counts[kind] += 1
             if "v" not in match.re.groupindex:
                 return _tag(kind, whole)
@@ -135,7 +151,7 @@ def redact(text):
 
     for kind, pattern, validator in PATTERNS:
         parts = TAG.split(text)  # odd indexes are tags
-        text = "".join(part if i % 2 else pattern.sub(replacer(kind, pattern, validator), part)
+        text = "".join(part if i % 2 else pattern.sub(replacer(kind, validator), part)
                        for i, part in enumerate(parts))
     return text, counts
 

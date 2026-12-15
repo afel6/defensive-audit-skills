@@ -43,7 +43,7 @@ PASSIVE_CHECKS = {
     "ownership-authorisation-review": [
         "checks owner or tenant on the server", "Queries are scoped by tenant",
         "Admin and role functions are guarded on the server", "Ownership never comes from the client",
-        "Ownership transfer needs re-authentication"],
+        "Ownership transfer needs re-authentication and is written to an audit log"],
     "money-handling-review": [
         "never binary floating point", "every amount carries its currency", "one explicit rounding rule",
         "client-supplied amounts are never trusted", "the ledger is append-only and double-entry",
@@ -55,10 +55,11 @@ PASSIVE_CHECKS = {
         "checks on the server that the caller owns the invoice", "every rendered field (page, PDF, email) is escaped",
         "the invoice holds only the personal data it needs"],
     "payment-integration-review": [
-        "The server sets amount and currency", "constant-time comparison",
+        "The server sets amount and currency", "a time tolerance on the signed timestamp and a constant-time comparison",
         "Webhook events are de-duplicated by event ID", "Payment creation is idempotent",
         "The payment state machine cannot be skipped", "Orders are fulfilled only after a server-confirmed success",
-        "Full card numbers and CVV are never stored or logged", "with test and live keys separate"],
+        "Full card numbers and CVV are never stored or logged",
+        "API keys and signing secrets stay on the server, out of code and client bundles, with test and live keys separate"],
     "refund-controls-review": [
         "Refunds never exceed captured minus prior refunds, checked atomically on the server",
         "Refund creation is idempotent", "Refunds go to the original payment method only",

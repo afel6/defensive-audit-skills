@@ -55,7 +55,8 @@ class Contract(unittest.TestCase):
                 for label, target in (("deep JSON", deep), ("a 5000-digit number", big)):
                     with self.subTest(script=script.name, input=label):
                         code, out, err = run(script, *path_args(script, target))
-                        self.assertIn(code, (1, 2), f"{script.name} on {label}: exit {code}")
+                        # Exactly 2: for the scope gate, exit 1 means "out of scope", which hid this bad input before.
+                        self.assertEqual(code, 2, f"{script.name} on {label}: exit {code}")
                         self.assertNotIn("Traceback", err)
                         self.assertNotIn("set_int_max_str_digits", out + err)
 

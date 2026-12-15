@@ -143,6 +143,16 @@ class Financial(unittest.TestCase):
         code, _, _ = run(REDACT, "--check", stdin=f"qty 2 {self.CARD}\n")
         self.assertEqual(code, 1, "--check must not clear a report that holds a card number")
 
+    def test_a_card_after_a_long_run_of_numbers_is_masked_whole(self):
+        spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
+        for lead in ("55 " * 35, "12 " * 33, "1 " * 200, "4111 " * 30):
+            sample = f"{lead}{spaced} end"
+            text, counts = rd.redact(sample)
+            self.assertGreaterEqual(counts["card-number"], 1, lead[:8])
+            self.assertNotIn("1111 1111 1111", text, f"card digits left visible after {lead[:8]!r}")
+            self.assertTrue(text.endswith(" end"))
+            self.assertEqual(run(REDACT, "--check", stdin=sample)[0], 1, f"--check cleared a card after {lead[:8]!r}")
+
     def test_valid_numbers_next_to_other_text_are_still_found(self):
         spaced = " ".join(self.CARD[i:i + 4] for i in range(0, 16, 4))
         text, counts = rd.redact(f"{spaced} 123 exp 12/27")
