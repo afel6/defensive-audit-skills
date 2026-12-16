@@ -126,10 +126,21 @@ def _exclusion(text):
     if kind == "invalid" or not value:
         raise ScopeError(f"exclusion {text!r} is not one host, IP, range, repo, cloud account or environment "
                          f"(write a cloud account as aws:<id>, {HOW_TO_WRITE})")
+    if (kind in ("domain", "ip") and urlsplit(text.strip() if "://" in text else "//" + text.strip()).path not in ("", "/")
+            and not (kind == "domain" and _repo_segments(text))):
+        # www.github.com/<owner>/<name> would exclude only the host www.github.com, never the repo it names
+        raise ScopeError(f"exclusion {text!r} has a path on a host that holds no repos: write the host or IP alone, or "
+                         f"a repo as host/owner/name on {', '.join(REPO_HOSTS)}")
     if kind == "domain" and "." not in value:
         raise ScopeError(f"exclusion {text!r} is a single label: write the full host name, or env:<name> for an "
                          f"environment")
     return kind, value, text
+
+
+def _shown(kind, value, written):
+    """An exclusion as the VALID line names it: host/owner on a repo host is a repo owner, which also excludes its host."""
+    segments = _repo_segments(written) if kind == "domain" else None
+    return f"repo-owner {'/'.join(segments)} (and the host {value})" if segments else f"{kind} {value}"
 
 
 def _unique_keys(pairs):
@@ -501,7 +512,7 @@ def main(argv=None):
     if args.validate:
         print(f"VALID SCOPE: {scope['engagement_id']}, authorised by {scope['granted_by']} ({scope['document']}), "
               f"{scope['start'].isoformat()} to {scope['end'].isoformat()}, tests: {', '.join(sorted(scope['tests']))}, "
-              f"exclusions: {', '.join(f'{kind} {value}' for kind, value, _ in scope['exclusions']) or 'none'}")
+              f"exclusions: {', '.join(_shown(*exclusion) for exclusion in scope['exclusions']) or 'none'}")
         return 0
     if not args.target or not args.test:
         print("INVALID ARGUMENTS: give --target and --test, or --validate")

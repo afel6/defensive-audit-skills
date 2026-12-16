@@ -104,6 +104,20 @@ class LoadScope(unittest.TestCase):
             raw["exclusions"] = [exclusion]
             self.assertInvalid(raw, "exclusion")
 
+    def test_an_exclusion_with_a_path_on_a_host_that_holds_no_repos_is_refused(self):
+        # www.github.com/<owner>/<name> would exclude only the host www.github.com, never the repo it names
+        for exclusion in ("www.github.com/example-org/old", "https://www.gitlab.com/group/app",
+                          "https://app.example.com/admin", "api.github.com/repos/example-org/old", "203.0.113.5/admin"):
+            with self.subTest(exclusion=exclusion):
+                raw = copy.deepcopy(RAW)
+                raw["exclusions"] = [exclusion]
+                self.assertInvalid(raw, "exclusion")
+
+    def test_an_exclusion_with_no_path_or_an_owner_path_still_loads(self):
+        for exclusion in ("https://payments.staging.example.com/", "github.com/example-org", "https://gitlab.com/group/"):
+            with self.subTest(exclusion=exclusion):
+                scope(exclusions=[exclusion])
+
     def test_exclusions_hold_in_every_written_form(self):
         for exclusion, target, test in (
                 ("https://github.com/example-org/old", "github.com/example-org/old", "secret-scan"),
@@ -614,6 +628,15 @@ def open_now():
 
 
 class Cli(unittest.TestCase):
+    def test_validate_names_an_owner_exclusion_as_a_repo_owner(self):
+        raw = open_now()
+        raw["exclusions"] = ["github.com/example-org"]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCOPE_CHECK, write_scope(tmp, raw), "--validate")
+        self.assertEqual(code, 0)
+        self.assertIn("repo-owner github.com/example-org", out)
+        self.assertNotIn("domain github.com", out)
+
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_scope(tmp, open_now())
