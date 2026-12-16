@@ -1,6 +1,7 @@
 import functools
 import hashlib
 import itertools
+import random
 import tempfile
 import time
 import unittest
@@ -286,6 +287,41 @@ SUFFIXES = [("; Path=/", None), (PEM_BLOCK, PEM_BODY), ("\n" + PEM_BLOCK, PEM_BO
     ("\n" + "\n".join(PUTTY_KEY[:-1]) + "\nprivate-mac : " + "ab12" * 8 + "\nCookie sid=" + HAR_BODY, PUTTY_BODY),
     (" " + "\\n".join(PUTTY_KEY), PUTTY_BODY)]
 
+# Shapes 0.2.0 masked that an earlier build of this release showed, with their variants: a token glued to a key name,
+# a Bearer value that starts with a token or runs into a PuTTY header, a header line that ends in a key name with the
+# value on the next line, and a PuTTY header followed by a PEM block that holds a Private-MAC line.
+TOKEN_STARTS = ["sk" + "_test_", "rk" + "_test_", "wh" + "sec_", "np" + "m_", "gl" + "pat-", "sk" + "-ant-",
+                "sk" + "-proj-"]
+GLUED_KEYS = ("api_key=", "apikey:", "api-key=", "password=", "passwd:", "secret=", "pwd:", "access_token=")
+PEM_MAC = ("-----BEGIN {0}PRIVATE KEY-----\n" + PEM_BODY + "\nPrivate-MAC: " + "ab12" * 8 + "\n" + PRIV
+           + "\n-----END {0}PRIVATE KEY-----")
+V020_LEAKS = [
+    ("a token glued to a key name",
+     [start + "a1B2" * count + key + gap + KV for start in TOKEN_STARTS for count in (4, 5, 8, 9)
+      for key in GLUED_KEYS for gap in ("", " ")], [KV], ("v0.2.0",)),
+    ("a Bearer value that starts with a token",
+     [label + "Bearer " + start + "a1B2" * 9 + joint + KV for label in ("", "Authorization: ", "auth ")
+      for start in TOKEN_STARTS + ["S" + "G.a1B2a1B2a1B2a1B2." + "a1B2" * 4]
+      for joint in (".", "~", "/", "+", "-", "_", "")], [KV], ("v0.2.0",)),
+    ("a Bearer value that runs into a PuTTY key header",
+     [bearer + " " + KV[:size] + "PuTTY-User-Key-File-" + version + ": ssh-rsa\nEncryption: none\n" + VV
+      for bearer in ("Bearer", "bearer", "BEARER") for size in (6, 9, 12, 15) for version in "123"],
+     [KV[:6]], ("v0.2.0",)),  # every value starts with KV[:6]
+    ("a header line that ends in a key name, with the value on the next line",
+     [head + key + end + sep + KV for head in ("Cookie: a=b; ", "Set-Cookie: sid=1; ", "X-Auth-Token: abc ",
+                                               "x-session-id: abc ")
+      for key in ("api_key", "apikey", "password", "secret", "passwd", '"password"', "'secret'", '"api_key"')
+      for end in ("\r\n", " \r\n", "\t\r\n", " \n", "\t\n", "\n", " \r\n\r\n")
+      for sep in ("= ", "=", ": ", ":")], [KV], ("v0.2.0",)),
+    ("a PuTTY key header followed by a PEM block that holds a Private-MAC line",
+     [head + gap + PEM_MAC.format(kind) for head in ("PuTTY-User-Key-File-2: ssh-rsa", "PuTTY-User-Key-File-3: x",
+                                                     "PuTTY-User-Key-File-1: ssh-dss\nEncryption: none")
+      for gap in ("\n", "\r\n", " ", "\n\n") for kind in ("RSA ", "OPENSSH ", "EC ", "")], [PEM_BODY, PRIV],
+     ("v0.2.0",)),
+]
+REGRESSIONS = REGRESSIONS + V020_LEAKS
+MIXED_SHAPES = 3000  # random pairs of corpus shapes, joined, for the union test
+
 
 def differential_corpus():
     """(text, [secrets]): every label with every separator and value, then every suffix after an empty or plain
@@ -298,6 +334,19 @@ def differential_corpus():
     for index, ((label, scheme), sep, (value, secret), (suffix, inner)) in enumerate(shapes):
         for turn in range(3):
             yield PREFIXES[(index + turn * 4) % len(PREFIXES)] + label + sep + scheme + value + suffix, [secret, inner]
+    for index, (_, texts, secrets, _) in enumerate(V020_LEAKS):
+        for number, text in enumerate(texts):
+            yield PREFIXES[(index + number) % len(PREFIXES)] + text, secrets
+
+
+def mixed_corpus():
+    """(text, [secrets]): pairs of corpus shapes picked by a fixed seed and joined by a space, a newline or nothing,
+    so a shape's value can run into the next shape."""
+    shapes = list(differential_corpus())
+    pick = random.Random(20261216)
+    for _ in range(MIXED_SHAPES):
+        (first, inner), (second, outer) = pick.choice(shapes), pick.choice(shapes)
+        yield first + pick.choice(("", " ", "\n", "\r\n", "; ")) + second, inner + outer
 
 
 @functools.lru_cache(maxsize=None)
@@ -433,6 +482,12 @@ class Redact(unittest.TestCase):
         self.assertIn("[REDACTED:assigned-secret:", first)
         self.assertNotEqual(first, second)
 
+    def test_a_value_both_rule_sets_mask_in_part_gets_one_tag(self):
+        for start in ("np" + "m_", "gl" + "pat-", "wh" + "sec_"):
+            text, counts = rd.redact("Bearer " + start + "a1B2" * 9 + "." + KV)
+            self.assertRegex(text, r"\ABearer \[REDACTED:[a-z-]+:[0-9a-f]{8}\]\Z")
+            self.assertEqual(sum(counts.values()), 1, text)
+
     def test_long_values_are_redacted_whole(self):
         long_value = "Q" * 600
         for sample in (f'password: "{long_value}"', f"api_key={long_value}", f"token: Bearer {long_value}"):
@@ -460,6 +515,16 @@ class Differential(unittest.TestCase):
 
     def test_nothing_the_v020_redactor_masked_is_kept_now(self):
         self.assert_masks_what(BASELINE_V020)
+
+    def test_nothing_either_earlier_redactor_masked_is_kept_now(self):
+        shapes, offenders = 0, []
+        for text, secrets in itertools.chain(differential_corpus(), mixed_corpus()):
+            shapes += 1
+            before = [oracle.redact(text)[0] for oracle in ORACLES.values()]
+            for secret in secrets:
+                if secret is not None and any(secret not in out for out in before) and secret in rd.redact(text)[0]:
+                    offenders.append((text[:120], secret[:12]))
+        self.assertFalse(offenders, f"{len(offenders)} of {shapes} shapes keep a secret; first 5: {offenders[:5]}")
 
     def test_the_session_header_pattern_matches_what_it_matched_before(self):
         def pattern(module):
@@ -594,6 +659,11 @@ class Cli(unittest.TestCase):
             code, out, _ = run(REDACT, path)
             self.assertEqual(code, 0)
             self.assertIn("[REDACTED:aws-access-key-id:", out)
+
+    def test_the_check_fails_on_what_only_the_0_2_0_rules_mask(self):
+        text = "api_key: Bearer " + KV[:12]  # 0.2.0 masks the word Bearer as the value of api_key
+        self.assertNotEqual(BASELINE_V020.redact(text)[1], Counter())
+        self.assertEqual(run(REDACT, "--check", stdin=text)[0], 1)
 
     def test_a_redacted_report_passes_the_check(self):
         redacted, _ = rd.redact("\n".join([f"found {value}" for value in FAKE.values()] + [l for l, _ in FORMATS]))

@@ -85,7 +85,7 @@ When a system errors, slows, locks an account, raises an alert you did not expec
   - email local parts;
   - card numbers that pass the Luhn check, and IBANs that pass the mod-97 check.
 
-  It leaves a short fingerprint that ties findings together within one redactor run; redact the evidence for one finding in one run: fingerprints never match across runs. It catches common formats only, so read the result too. It also masks some harmless text, such as the value after `token_type`, `token_endpoint`, `next_page_token` or `token_count`, and the rest of the text after prose that names the PuTTY key header; that hides no secret.
+  It leaves a short fingerprint that ties findings together within one redactor run; redact the evidence for one finding in one run: fingerprints never match across runs. It masks everything the 0.2.0 redactor masked, but it catches common formats only: a quoted Bearer value, a short Bearer value with no label, a cookie passed to curl with `-b` and a cookie in a code dictionary can still show, so read the result too. It also masks some harmless text, such as the value after `token_type`, `token_endpoint`, `next_page_token` or `token_count`, the rest of the text after prose that names the PuTTY key header, and report prose after an Authorization label and a colon, or after a Cookie label and a colon when the label starts a line or the prose holds a `name=value` pair; that hides no secret, though `--check` then exits 1 on a harmless report.
 - Do not copy data out of the system to prove access. A field name, a row count or a fingerprint is enough evidence.
 - Tell the owner what was exposed and where, so they can rotate secrets and judge any notice duty.
 

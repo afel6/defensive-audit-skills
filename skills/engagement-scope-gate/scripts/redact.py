@@ -12,7 +12,8 @@ byte without a byte-order mark is refused). The gate fails closed: it never cert
 Each match becomes [REDACTED:<kind>:<fp>], where <fp> is an 8-hex-digit HMAC under a key made fresh for each run:
 findings can be tied together within one run, never across runs, and a short value cannot be recovered from its tag.
 Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they pass the mod-97 check. Text inside an existing [REDACTED:...] tag is
-never redacted again, so a redacted report passes --check. Standard library only; no network.
+never redacted again; a second run can still mask a little more (see Known limits in CHANGELOG.md). Standard library
+only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret, personal data or
 financial data.
 """
@@ -20,6 +21,7 @@ import argparse
 import codecs
 import hmac
 import io
+import itertools
 import re
 import secrets
 import sys
@@ -139,6 +141,29 @@ LINE_PATTERNS = (
     ("session-header", re.compile(r"(?im)(?:^|(?<=\]))[ \t]*(?:(?:set-)?cookie|x-(?=[a-z0-9-]*?(?:token|session|auth))"
                                   r"(?=(?P<n>[a-z0-9-]*))(?P=n))[ \t]*:[ \t]*" + LINE_VALUE), False),
 )
+# The 0.2.0 rules, copied unchanged from that release. Both rule sets run on the original text and every span either
+# one masks is masked, so this version never shows what 0.2.0 masked.
+V020_KEY = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token"
+            r"|auth[_-]?token))[A-Za-z0-9_-]{1,80}[\"']?\s*[:=]\s*")
+V020_PATTERNS = (
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+                               r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S), None),
+    ("aws-access-key-id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), None),
+    ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"), None),
+    ("slack-token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), None),
+    ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}"), None),
+    ("stripe-live-key", re.compile(r"\b[rs]k_live_[0-9A-Za-z]{16,}"), None),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), None),
+    ("url-credentials", re.compile(r"(?<=://)(?P<v>[^/\s:@]+:[^/\s@]+)(?=@)"), None),
+    ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)"), None),
+    ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,}(?!\d)"), luhn_ok),
+    ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,}\b"), iban_ok),
+    ("assigned-secret", re.compile(V020_KEY + r"\"(?P<v>[^\"\n]{6,})\""), None),
+    ("assigned-secret", re.compile(V020_KEY + r"'(?P<v>[^'\n]{6,})'"), None),
+    ("assigned-secret", re.compile(V020_KEY + r"(?P<v>[^\s\"',;]{6,})"), None),
+    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
+                         r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"), None),
+)
 # The part of a value piece that gets tagged: from its first to its last character that is not a space, ; or ,.
 CORE = re.compile(r"[^\s;,](?:[^\n]*[^\s;,])?")
 GROUP = re.compile(r"[ -]?[A-Za-z0-9]+")
@@ -205,20 +230,19 @@ def _swap_value(match, new):
     return whole[:start - base] + new + whole[end - base:]
 
 
-def _mask_outside_tags(kind, value, counts):
+def _mask_outside_tags(kind, value, make):
     """Tag each piece of `value` between existing tags, keeping the spaces, ; and , at either end of the piece."""
     parts = TAG.split(value)  # odd indexes are tags
     out = []
     for i, part in enumerate(parts):
         core = None if i % 2 else CORE.search(part)
         if core:
-            counts[kind] += 1
-            part = part[:core.start()] + _tag(kind, core.group()) + part[core.end():]
+            part = part[:core.start()] + make(kind, core.group()) + part[core.end():]
         out.append(part)
     return "".join(out)
 
 
-def _mask_after_key_tags(text, follows, counts):
+def _mask_after_key_tags(text, follows, make):
     """Mask the value that follows each tag in `follows` in one of the forms given for it."""
     out, last = [], 0
     for found in TAG.finditer(text):
@@ -226,18 +250,40 @@ def _mask_after_key_tags(text, follows, counts):
             continue
         match = next(filter(None, (form.match(text, found.end()) for form in follows[found.group()])), None)
         if match and match.start("v") >= last:  # a tag inside a value masked before still masks what follows it
-            out += [text[last:match.start("v")], _mask_outside_tags("assigned-secret", match.group("v"), counts)]
+            out += [text[last:match.start("v")], _mask_outside_tags("assigned-secret", match.group("v"), make)]
             last = match.end("v")
     return "".join(out) + text[last:]
 
 
-def redact(text):
-    """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone."""
-    counts = Counter()
+def _replacer(kind, validator, tag, make):
+    """A re.sub callback that tags the "v" group of a match, or the whole match, with tag(); with a validator, each
+    run of groups in the match that passes it, with make()."""
+    def replace(match):
+        whole = match.group(0)
+        if validator is not None:
+            out, last = [], 0
+            for start, end in _valid_spans(whole, validator, LENGTHS[kind]):
+                out += [whole[last:start], make(kind, whole[start:end])]
+                last = end
+            return "".join(out) + whole[last:]
+        if "v" not in match.re.groupindex:
+            return tag(kind, whole)
+        return _swap_value(match, tag(kind, match.group("v")))
+    return replace
+
+
+def _sub_outside_tags(pattern, replace, text):
+    """`text` with `pattern` replaced in each piece between existing tags; the tags stay as they are."""
+    parts = TAG.split(text)  # odd indexes are tags
+    return "".join(part if i % 2 else pattern.sub(replace, part) for i, part in enumerate(parts))
+
+
+def _current_layer(text, make):
+    """The rules of this version: `text` with each value they mask replaced by make(kind, value)."""
     follows = {}  # tag -> the value forms that may follow it, see AFTER_NAME
 
     def tag(kind, value):
-        made = _tag(kind, value)
+        made = make(kind, value)
         tail = value[-KEY_TAIL:]
         if any(label.search(tail) for label in ENDS_IN_LABEL):
             follows[made] = AFTER_LABEL
@@ -249,33 +295,67 @@ def redact(text):
         def replace(match):
             if needs_pair and "=" not in match.group("v"):
                 return match.group(0)
-            return _swap_value(match, _mask_outside_tags(kind, match.group("v"), counts))
-        return replace
-
-    def replacer(kind, validator):
-        def replace(match):
-            whole = match.group(0)
-            if validator is not None:
-                out, last = [], 0
-                for start, end in _valid_spans(whole, validator, LENGTHS[kind]):
-                    counts[kind] += 1
-                    out += [whole[last:start], _tag(kind, whole[start:end])]
-                    last = end
-                return "".join(out) + whole[last:]
-            counts[kind] += 1
-            if "v" not in match.re.groupindex:
-                return tag(kind, whole)
-            return _swap_value(match, tag(kind, match.group("v")))
+            return _swap_value(match, _mask_outside_tags(kind, match.group("v"), make))
         return replace
 
     for kind, pattern, validator in PATTERNS:
-        parts = TAG.split(text)  # odd indexes are tags
-        text = "".join(part if i % 2 else pattern.sub(replacer(kind, validator), part)
-                       for i, part in enumerate(parts))
-    text = _mask_after_key_tags(text, follows, counts)
+        text = _sub_outside_tags(pattern, _replacer(kind, validator, tag, make), text)
+    text = _mask_after_key_tags(text, follows, make)
     for kind, pattern, needs_pair in LINE_PATTERNS:
         text = pattern.sub(mask_value(kind, needs_pair), text)
-    return text, counts
+    return text
+
+
+def _v020_layer(text, make):
+    """The 0.2.0 rules: `text` with each value they mask replaced by make(kind, value)."""
+    for kind, pattern, validator in V020_PATTERNS:
+        text = _sub_outside_tags(pattern, _replacer(kind, validator, make, make), text)
+    return text
+
+
+def _spans(text, layer):
+    """(start, end, kind) in `text` of each value `layer` masks.
+
+    Each value is replaced by a placeholder tag of its own that is not already in `text`, so the placeholders in the
+    result map back to the original text: the text between them is unchanged, and each stands for exactly its value."""
+    taken = set(TAG.findall(text))
+    numbers = itertools.count()
+    made = {}
+
+    def make(kind, value):
+        placeholder = next(p for p in (f"[REDACTED:{kind}:{n:08x}]" for n in numbers) if p not in taken)
+        made[placeholder] = (kind, value)
+        return placeholder
+
+    spans, at, last = [], 0, 0  # at: position in `text`; last: end of the previous placeholder in the result
+    result = layer(text, make)
+    for found in TAG.finditer(result):
+        if found.group() in made:
+            kind, value = made[found.group()]
+            at += found.start() - last
+            spans.append((at, at + len(value), kind))
+            at, last = at + len(value), found.end()
+    return spans
+
+
+def redact(text):
+    """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone.
+
+    The spans this version's rules mask and the spans the 0.2.0 rules mask, each found on the original text, are
+    merged where they overlap; each merged span becomes one tag, of the kind of its first span."""
+    merged = []
+    # sorted() is stable, so at the same start a span of this version's rules comes first and gives the kind
+    for start, end, kind in sorted(_spans(text, _current_layer) + _spans(text, _v020_layer), key=lambda span: span[0]):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]), merged[-1][2])
+        else:
+            merged.append((start, end, kind))
+    counts, out, last = Counter(), [], 0
+    for start, end, kind in merged:
+        counts[kind] += 1
+        out += [text[last:start], _tag(kind, text[start:end])]
+        last = end
+    return "".join(out) + text[last:], counts
 
 
 def self_test():
