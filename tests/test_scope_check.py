@@ -113,6 +113,23 @@ class LoadScope(unittest.TestCase):
                 raw["exclusions"] = [exclusion]
                 self.assertInvalid(raw, "exclusion")
 
+    def test_a_cloud_account_follows_its_provider_grammar(self):
+        good = ("aws:111122223333", "AWS:111122223333", "gcp:proj-1", "gcp:my-project-2026",
+                "azure:00000000-0000-4000-8000-00000000abcd")
+        bad = ("aws:1111-2222-3333", "aws:111122223333/extra", "aws:11112222333", "aws:1111222233334", "aws:arn",
+               "aws: 111122223333", "gcp:proj", "gcp:1proj-1", "gcp:proj-1-", "gcp:proj_1", "gcp:proj-1/x",
+               "gcp:" + "p" * 31, "azure:not-a-guid", "azure:00000000-0000-4000-8000-00000000abcd/x", "azure:")
+        for entry in good:
+            with self.subTest(entry=entry):
+                self.assertEqual(sc.classify(entry)[0], "cloud")
+                scope(assets={"cloud_accounts": [entry]}, exclusions=[entry])
+        for entry in bad:
+            with self.subTest(entry=entry):
+                self.assertEqual(sc.classify(entry)[0], "invalid")
+                for raw in ({**RAW, "assets": {"cloud_accounts": [entry]}}, {**RAW, "exclusions": [entry]}):
+                    with self.assertRaises(sc.ScopeError):
+                        sc.load_scope(raw)
+
     def test_an_exclusion_with_no_path_or_an_owner_path_still_loads(self):
         for exclusion in ("https://payments.staging.example.com/", "github.com/example-org", "https://gitlab.com/group/"):
             with self.subTest(exclusion=exclusion):
