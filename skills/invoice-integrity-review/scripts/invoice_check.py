@@ -150,10 +150,11 @@ def check(export):
 
     for inv in invoices_of(export):
         record, written = str(inv["number"]), inv.get("series", "")
-        series, key = written.strip(), visible(record)
+        series = "".join(c for c in written if unicodedata.category(c) != "Cf").strip()  # spaces inside are kept
+        key = visible(record)
         counts[(series, key)] = counts.get((series, key), 0) + 1
         if written != series:
-            add("INV-NUMBER", record, f"series {written!r} has surrounding spaces")
+            add("INV-NUMBER", record, f"series {written!r} has surrounding spaces or invisible format characters")
         if record != record.strip():
             add("INV-NUMBER", record, "number has surrounding spaces")
         if visible(record.strip()) != record.strip():

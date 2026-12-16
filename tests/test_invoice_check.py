@@ -152,6 +152,13 @@ class Checks(unittest.TestCase):
                          {("INV-NUMBER", "T-0001"), ("INV-DUP-NUMBER", "T-0001")})
         self.assertIn("series", next(f["message"] for f in found if f["check"] == "INV-NUMBER"))
 
+    def test_a_series_with_a_format_character_is_reported_and_still_a_duplicate(self):
+        for odd in ("A\u200b", "\u2060A", "A\ufeff", "\u00adA"):
+            code, found = findings(invoice("T-0001", series="A"), invoice("T-0001", series=odd))
+            self.assertEqual(code, 1, repr(odd))
+            self.assertEqual({(f["check"], f["record"]) for f in found},
+                             {("INV-NUMBER", "T-0001"), ("INV-DUP-NUMBER", "T-0001")}, repr(odd))
+
     def test_spaces_and_format_characters_inside_a_number_are_reported_and_ignored_in_the_key(self):
         for odd in ("T-0001\u200b", "T -0001", "T-\t0001", "T-00\u206001", "\u00adT-0001", "\ufeffT-0001"):
             code, found = findings(invoice("T-0001"), invoice(odd))

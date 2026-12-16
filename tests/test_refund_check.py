@@ -139,6 +139,13 @@ class Checks(unittest.TestCase):
             self.assertIn(("REF-REPLAY", "r2"), found, (first, second))
             self.assertEqual(("REF-DUP", "r2") in found, first == second != "", (first, second))
 
+    def test_a_key_of_only_invisible_format_characters_is_no_key_for_replay(self):
+        for first, second in (("\u200b", "\u200b"), ("\u2060", "\ufeff"), ("k1", "\u200b \u200d"), ("\u00ad", "")):
+            found = pairs(export([PAID], [refund("r1", 2500, idempotency_key=first),
+                                          refund("r2", 2500, idempotency_key=second)]))
+            self.assertIn(("REF-REPLAY", "r2"), found, (first, second))
+            self.assertEqual(("REF-DUP", "r2") in found, first == second != "", (first, second))
+
     def test_a_repeated_key_of_only_spaces_is_a_duplicate(self):
         for key, amounts in ((" ", (100, 200)), ("　", (83, 47)), (" ", (2500, 2500))):
             found = pairs(export([PAID], [refund("r1", amounts[0], idempotency_key=key),
