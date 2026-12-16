@@ -172,9 +172,9 @@ EXTRA_PATTERNS = (
                                r"(?P<q>[\"'])(?P<v>[^\"'\n]{6,})(?P=q)")),
     ("bearer-token", re.compile(KEY + r"[\"']?bearer[ \t]+(?P<v>[^\s\"',;]{6,})")),
     ("bearer-token", re.compile(r"(?i)\bbearer[ \t]+(?P<v>[\w.~+/-]{16,}=*)", re.A)),
-    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<q>[\"'])(?P<v>[^\"'\n]*=[^\"'\n]*)(?P=q)")),
+    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<q>[\"'])(?P<v>[^\"'\n=]*=[^\"'\n]*)(?P=q)")),
     ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<v>[^\s\"';=]+=[^\s\"']*)")),
-    ("session-header", re.compile(r"(?i)\bcookies[ \t]*[:=][ \t]*\{(?P<v>[^{}\n]*:[^{}\n]*)\}")),
+    ("session-header", re.compile(r"(?i)\bcookies[ \t]*[:=][ \t]*\{(?P<v>[^{}\n:]*:[^{}\n]*)\}")),
     ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[ \t]*=[ \t]*(?:(?:bearer|basic|digest|token)[ \t]+)?"
                                r"(?P<v>[^\s&\"',;]{6,})")),
 )

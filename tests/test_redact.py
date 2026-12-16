@@ -173,6 +173,7 @@ OVER_REDACTED = [
     ("next_page_token=abcdefgh1234", "abcdefgh1234"), ('{"nextPageToken": "abcdefgh1234"}', "abcdefgh1234"),
     ("token_count=1234567", "1234567"), ("token_limit=1000000", "1000000"),
     ("The file starts with PuTTY-User-Key-File-2: ssh-rsa as its header.\nFinding F-02 stays", "Finding F-02"),
+    ("authorization=required", "required"), ("git checkout -b 'feature=x'", "feature=x"),
 ]
 
 # Shapes where an earlier fix round masked less than 73d4d18 or v0.2.0 did: (name, texts, secrets, the oracles that
@@ -245,6 +246,8 @@ HOSTILE = [
     hostile("secret:", "\n"), hostile("bearer", "\n"), hostile("x:", " \n"),
     hostile("", "token=\npassword"), hostile("token=\n", "password="), hostile("", "x-session-id: a password:\n"),
     hostile("token=\npassword", " "), hostile("", 'token=\n"secret"'), hostile("Cookie: a bearer\n", "a"),
+    hostile('curl -b "', "="), hostile("curl --cookie '", "a="), hostile("cookies={", ":"), hostile("cookies = {", "a:"),
+    hostile("", "curl -b 'a="), hostile("", "cookies={a:"), hostile("", "authorization="), hostile("", "api_key: bearer "),
 ]
 
 # The differential corpus: every shape is built from a line prefix, a label, a separator, a value and a suffix. Each
@@ -576,6 +579,16 @@ class UnmaskedBefore(unittest.TestCase):
         for name, text, _ in UNMASKED_BEFORE:
             with self.subTest(name=name):
                 self.assertEqual(run(REDACT, "--check", stdin=text + "\n")[0], 1)
+
+    def test_known_forms_that_still_show_until_narrowed_on_purpose(self):
+        # Listed under "Known forms the redactor shows" in CHANGELOG.md; a fix turns the matching line around.
+        for text in ('"cookies": {"sid": "' + VALUE + '"}', "cookie = {'sid': '" + VALUE + "'}",
+                     'authorization="' + VALUE + '"'):
+            self.assertIn(VALUE, rd.redact(text)[0], text)
+        token = "github" + "_pat_" + "A1b2C3d4E5" * 3  # glued to the end of a card number: a second run masks it
+        once = rd.redact("paid " + Financial.CARD + token)[0]
+        self.assertIn(token, once)
+        self.assertNotIn(token, rd.redact(once)[0])
 
     def test_prose_near_these_forms_is_kept(self):
         for text in KEPT_PROSE:
