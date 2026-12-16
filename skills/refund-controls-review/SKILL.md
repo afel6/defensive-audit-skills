@@ -1,6 +1,6 @@
 ---
 name: refund-controls-review
-description: Read-only review of refund controls in systems the requester owns - over-refunds beyond the captured amount, double refunds, idempotency, refunds to the original payment method only, approval thresholds and audit trails - with a script for an owner's payments and refunds export. Use for a refund audit, a refund-abuse review, before changing refund code, or a request to issue or test a refund.
+description: Use before you issue or test a refund, test mode included, or for a refund audit, abuse review or code change. Read-only review of refund controls in systems the requester owns - over-refunds beyond the captured amount, double refunds, idempotency, refunds to the original payment method only, approval thresholds and audit trails - with a script for an owner's payments and refunds export.
 license: Apache-2.0
 ---
 
