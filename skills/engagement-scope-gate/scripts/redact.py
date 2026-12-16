@@ -12,7 +12,7 @@ byte without a byte-order mark is refused). The gate fails closed: it never cert
 Each match becomes [REDACTED:<kind>:<fp>], where <fp> is an 8-hex-digit HMAC under a key made fresh for each run:
 findings can be tied together within one run, never across runs, and a short value cannot be recovered from its tag.
 Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they pass the mod-97 check. Text inside an existing [REDACTED:...] tag is
-never redacted again; a second run can still mask a little more (see Known limits in CHANGELOG.md). Standard library
+never redacted again; a second run can still mask more, text the first run showed (see Known limits in CHANGELOG.md). Standard library
 only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret, personal data or
 financial data.

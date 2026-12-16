@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixes from the 0.2.2 gap plan. The version number stays 0.2.1 until the items still waiting on a decision are settled.
+
+- **Redactor.** A third rule set masks forms no earlier release masked: an Authorization value in quotes, a Bearer value after a key name such as `api_key:`, a Bearer value that runs on past an AWS, GitHub, Slack, Google or Stripe live key or a JWT, a cookie given to curl with `-b` or `--cookie`, a cookie dictionary on one line, and a lower-case `authorization=<value>` pair. It runs on the original text beside the other two rule sets, and every span any of them masks is masked. A frozen copy of the 0.2.1 redactor is a test oracle: everything it masked is masked now.
+- **Scope gate.** An exclusion with a path on a host that holds no repos, such as `www.github.com/<owner>/<name>` or `https://app.example.com/admin`, is refused: it excluded only that host, never the repo it names. The VALID line names `github.com/<owner>` as `repo-owner`, which also excludes the host.
+- **Invoice check.** A series with an invisible format character, such as a zero-width space, is reported and compared without it, so a duplicate number in it is found. Spaces inside a series are kept.
+- **Refund check.** An idempotency key of only invisible format characters counts as no key for `REF-REPLAY`. The refund-controls-review description now starts with issuing or testing a refund, test mode included.
+- **Known limits, corrected.** Run again on its own output, the redactor can mask more, and the text a second run masks is text the first run showed. The 0.2.1 notes called this over-masking that hides no secret; that was not shown. The repo's test corpus finds no planted secret in it, which does not prove that none can be there: read the redacted result.
+- **Known forms the redactor shows.** A Bearer value of 6 to 15 characters with no label before it. The list is not complete.
+
 ## 0.2.1 (2026-12-15)
 
 A patch release with security and correctness fixes. Every script fix has a regression test, and the named skill-text and licence rules are pinned by tests; the research record is documentation only.
@@ -47,7 +58,7 @@ A patch release with security and correctness fixes. Every script fix has a regr
 
 **Known limits (not in this release).**
 - No hook or wrapper enforces the gate: without one, a tool call is not blocked. Redactor fingerprints do not match across runs.
-- The redactor masks more than it needs to. The value after `token_type`, `token_endpoint`, next-page cursor names such as `next_page_token`, and count and limit names such as `token_count` or `token_limit` is masked, and so is the rest of the text after a line of prose that names the PuTTY key header. Report prose after an Authorization label and a colon is masked, and so is prose after a Cookie label and a colon when the label starts a line or the prose holds a `name=value` pair, such as a note that authorization is required on every endpoint or a consent cookie written as `consent=yes`: `--check` then exits 1 on a harmless report. Because the 0.2.0 rules also run, harmless text they mask is masked too, and where masks overlap they join into one longer tag. Run again on its own output, the redactor can mask a little more. This hides no secret; a narrower match is deferred to 0.2.2.
+- The redactor masks more than it needs to. The value after `token_type`, `token_endpoint`, next-page cursor names such as `next_page_token`, and count and limit names such as `token_count` or `token_limit` is masked, and so is the rest of the text after a line of prose that names the PuTTY key header. Report prose after an Authorization label and a colon is masked, and so is prose after a Cookie label and a colon when the label starts a line or the prose holds a `name=value` pair, such as a note that authorization is required on every endpoint or a consent cookie written as `consent=yes`: `--check` then exits 1 on a harmless report. Because the 0.2.0 rules also run, harmless text they mask is masked too, and where masks overlap they join into one longer tag. This hides no secret; a narrower match is deferred to 0.2.2.
 - Known forms the redactor shows, in this release and in every earlier one. The list is not complete: read the redacted result too.
   - An Authorization value in quotes, such as `Authorization: Bearer "<value>"`.
   - A Bearer value of 6 to 15 characters with no Authorization label before it.
