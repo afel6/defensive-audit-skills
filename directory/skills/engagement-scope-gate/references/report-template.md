@@ -47,7 +47,7 @@ Severity basis: how bad the impact would be, how easy the issue is to reach (int
 
 | Finding | Fix (PR or ticket) | Re-test (how, when) | Result |
 |---|---|---|---|
-| F-01 | | | pass / fail |
+| F-01 | | | met / not met |
 
 ## 5. Close-out
 

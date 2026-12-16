@@ -27,7 +27,7 @@ license: Apache-2.0
 ## Workflow
 
 1. **Inventory (`surface-inventory`).** List hostnames from the owner's own DNS zone export and asset list, plus a certificate transparency search for the owner's domains. Check every host against written scope before any other step. An excluded IP or range applies to IP targets; when scope excludes any address, resolve each host first (one `dns-check` lookup) and manually compare each resolved address with the exclusions too. A host not in scope, or whose address is excluded, goes into the report as "found, not in scope" and gets no header or TLS step.
-2. **Headers (`header-check`).** One ordinary request per in-scope URL, for example `curl -sS -o /dev/null -D - 'https://<host>/'`. Look for:
+2. **Headers (`header-check`).** Use an authorised HTTP request tool for one ordinary request per in-scope URL. Look for:
    - HTTP redirecting to HTTPS, and `Strict-Transport-Security` with a long `max-age` (a year or more) and `includeSubDomains` where every subdomain serves HTTPS.
    - `Content-Security-Policy` present, scripts not allowed from `'unsafe-inline'` where it can be avoided, and `frame-ancestors` set (or `X-Frame-Options`).
    - `X-Content-Type-Options: nosniff` and a `Referrer-Policy`.
