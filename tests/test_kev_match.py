@@ -173,5 +173,18 @@ class Cli(unittest.TestCase):
         self.assertEqual(run(KEV_MATCH, "--kev", FIXTURES / "missing.json", "CVE-2099-0001")[0], 2)
 
 
+
+class Encoding(unittest.TestCase):
+    def test_a_cve_list_that_is_not_utf8_gets_one_plain_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ids = Path(tmp) / "ids.txt"
+            ids.write_bytes("CVE-2021-44228\n".encode("utf-16"))
+            code, out, err = run(KEV_MATCH, "--kev", FEED, "--cves-file", ids)
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("not UTF-8 text", err)
+        self.assertNotIn("codec", err)
+
+
 if __name__ == "__main__":
     unittest.main()
