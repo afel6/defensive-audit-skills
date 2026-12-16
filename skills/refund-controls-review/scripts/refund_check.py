@@ -15,14 +15,15 @@ Checks:
   REF-OVER      CRITICAL  positive refunds in the payment's currency total more than it captured
   REF-CURRENCY  HIGH      a refund's currency differs from its payment's (that refund is left out of REF-OVER, unless
                           the two codes differ only in case or surrounding spaces: it is then still reported, and summed)
-  REF-STATUS    HIGH      a refund on a payment whose status is not "succeeded" (any case, surrounding spaces ignored),
-                          or on a payment not in the export
-  REF-DUP       HIGH      a refund ID or idempotency key used more than once
+  REF-STATUS    HIGH      a refund on a payment whose status is not exactly "succeeded", or on a payment not in the
+                          export
+  REF-DUP       HIGH      a refund ID or idempotency key used more than once (a key of only spaces included)
   REF-APPROVAL  MEDIUM    a refund with no approved_by that takes the total refunded on its payment, in its currency,
                           over the approval_threshold for that currency (currencies the threshold does not list are
                           not checked), so split refunds still need approval
   REF-REPLAY    MEDIUM    a refund with the same amount and currency as an earlier refund on the same payment, where
-                          either has no idempotency key: the owner confirms both were intended
+                          either has no idempotency key (a key of only spaces counts as none): the owner
+                          confirms both were intended
   REF-INTEGER   HIGH      an amount or captured value that is not an integer (float, string, boolean, missing), or
                           an amount, captured value or approval_threshold limit of 10^18 minor units or more (out of
                           range: left out of every sum and comparison, and that currency's approval is not checked)
@@ -138,21 +139,26 @@ def records(data, key):
     return items
 
 
+def has_key(key):
+    """A key that is empty after strip() is no key."""
+    return isinstance(key, str) and bool(key.strip())
+
+
 def replay_and_approval(add, history, item, ids, limit):
     """Report REF-REPLAY and REF-APPROVAL for one positive refund. history holds, per payment, code and amount, the
     first refund and the first refund with no key, and the running total refunded per payment and code; ids is
     (refund, payment, code). A refund with no key pairs with the first earlier one; a keyed refund pairs with the
     first earlier one that has no key."""
     rid, pid, code = ids
-    amount, key = item["amount"], item.get("idempotency_key")
+    amount, keyed = item["amount"], has_key(item.get("idempotency_key"))
     first_amount, approval_total = history
     earliest, keyless = first_amount.get((pid, code, amount), (None, None))
-    earlier = keyless if key else earliest
+    earlier = keyless if keyed else earliest
     if earlier is not None:
         add("MEDIUM", "REF-REPLAY", rid, f"refund {rid} repeats the amount of {earlier} on payment {pid} with no "
                                          f"idempotency key: confirm with the owner that both were intended")
     first_amount[(pid, code, amount)] = (rid if earliest is None else earliest,
-                                         rid if keyless is None and not key else keyless)
+                                         rid if keyless is None and not keyed else keyless)
     total = approval_total[(pid, code)] = approval_total.get((pid, code), 0) + amount
     approver = item.get("approved_by")
     if not is_amount(limit) or total <= limit or (isinstance(approver, str) and approver.strip()):
@@ -205,7 +211,7 @@ def check(data):
         if rid in seen_ids:
             add("HIGH", "REF-DUP", rid, "refund ID used more than once")
         seen_ids.add(rid)
-        if key:
+        if key:  # any non-empty key, spaces included: a repeat is a duplicate even where REF-REPLAY sees no key
             if key in seen_keys:
                 add("HIGH", "REF-DUP", rid, "idempotency key already used by another refund")
             seen_keys.add(key)
@@ -213,8 +219,7 @@ def check(data):
         if payment is None:
             add("HIGH", "REF-STATUS", rid, f"payment {pid} is not in the export")
         else:
-            status = payment.get("status")
-            if not (isinstance(status, str) and status.strip().lower() == "succeeded"):
+            if payment.get("status") != "succeeded":
                 add("HIGH", "REF-STATUS", rid, f"payment {pid} did not succeed (status {payment.get('status')!r})")
             if cur != payment["currency"]:
                 add("HIGH", "REF-CURRENCY", rid, f"refund currency {cur!r} differs from payment {pid} ({payment['currency']!r})")
@@ -293,6 +298,9 @@ def self_test():
         ("a repeated refund ID is a finding", ("REF-DUP", "r1") in found([paid], [ref("r1", 1), ref("r1", 1)])),
         ("a repeated idempotency key is a finding",
          ("REF-DUP", "r2") in found([paid], [ref("r1", 1, idempotency_key="k"), ref("r2", 1, idempotency_key="k")])),
+        ("a repeated key of only spaces is a duplicate, and no key for a replay",
+         found([paid], [ref("r1", 5, idempotency_key=" "), ref("r2", 5, idempotency_key=" ")])
+         == {("REF-DUP", "r2"), ("REF-REPLAY", "r2")}),
         ("missing keys are not duplicates", found([paid], [ref("r1", 1), ref("r2", 2, idempotency_key=None)]) == set()),
         ("an equal refund with no key is a replay", ("REF-REPLAY", "r2") in found([paid], [ref("r1", 5), ref("r2", 5)])),
         ("a keyed refund equal to an earlier keyless one is a replay",

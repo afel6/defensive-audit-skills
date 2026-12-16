@@ -1,5 +1,8 @@
+import functools
 import hashlib
+import itertools
 import tempfile
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -7,6 +10,9 @@ from pathlib import Path
 from helpers import REDACT, load, run
 
 rd = load(REDACT)
+BASELINE = load(Path(__file__).resolve().parent / "redact_baseline.py")
+BASELINE_V020 = load(Path(__file__).resolve().parent / "redact_baseline_v020.py")
+ORACLES = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020}
 
 # Token-shaped values are built here at run time, so no literal secret pattern is committed to the repo.
 FAKE = {
@@ -18,6 +24,58 @@ FAKE = {
     "jwt": "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "JzdWIiOiIxMjM0In0." + "c2lnbmF0dXJlX3ZhbHVl",
 }
 SECRET = "Zq9" + "xW4" * 6  # a made-up value, built at run time
+HEX = hashlib.sha256(SECRET.encode()).hexdigest()  # a signature-shaped value, built at run time
+PUTTY = ["PuTTY-User-Key-File-3: ssh-ed25519", "Encryption: none", "Private-Lines: 1", SECRET, "Private-MAC: " + "ab12" * 8]
+PUTTY_HEAD = PUTTY[0]
+PUBLIC_LINE = "AAAAC3Nz" + "aC1lZDI1NTE5" * 4  # a public-key-shaped line, built at run time
+PEM_SECRET = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n" + SECRET + "\n-----END " + "OPENSSH PRIVATE KEY-----"
+
+
+def putty_lines(gap=": ", case=str):
+    """The lines of a PuTTY key after its header: each label written with case() and followed by gap."""
+    return [case("Encryption") + gap + "none", case("Comment") + gap + "demo", case("Public-Lines") + gap + "1",
+            PUBLIC_LINE, case("Private-Lines") + gap + "1", SECRET, case("Private-MAC") + gap + HEX]
+
+
+PUTTY_PAIRS = [("header", PUTTY_HEAD), ("Encryption", "none"), ("Comment", "demo"), ("Public-Lines", "1"),
+               ("public", PUBLIC_LINE), ("Private-Lines", "1"), ("private", SECRET), ("Private-MAC", HEX)]
+# Whole PuTTY keys and keys cut off before their MAC, in the shapes a report or a log can hold them.
+PUTTY_SHAPES = [PUTTY_HEAD + "\n" + "\n".join(lines) for gap, case in itertools.product(
+    (" : ", "\t: ", " : ", ": "), (str, str.lower, str.upper, str.swapcase))
+    for full in (putty_lines(gap, case),) for lines in (full, full[:-1])] + [
+    "{\n" + ",\n".join(f'  "{k}": "{v}"' for k, v in PUTTY_PAIRS) + "\n}",
+    "{" + ", ".join(f"'{k}': '{v}'" for k, v in PUTTY_PAIRS) + "}",
+    PUTTY_HEAD + " (converted from PuTTY-User-Key-File-2: format)\n" + "\n".join(putty_lines()),
+    "See " + PUTTY_HEAD + " for the format. " + PUTTY_HEAD + "\n" + "\n".join(putty_lines()),
+    PUTTY_HEAD + "\n" + "#" * 20001 + "\n" + "\n".join(putty_lines()),
+    PUTTY_HEAD + "\n" + PUBLIC_LINE + "\n" + HEX]
+# A value on the line after its label, where the label line is also masked as a whole.
+NEXT_LINE_VALUES = [head + label + sep + newline + "  " + SECRET for head, label, sep, newline in itertools.product(
+    ("Header is PuTTY-User-Key-File-2: ssh-rsa, ", "X-Session-Id: abc123 ", "[REDACTED:email:0123abcd] Cookie: sid=1 ",
+     "Set-Cookie: sid=1; ", "x-auth-token: abc "),
+    ("password", "API_KEY", "secret", "access_token", "token", "passphrase", "client_secret"), (":", "="),
+    ("\n", "\r\n"))] + ["X-Session-Id: abc Bearer\n" + SECRET, "Formats: " + PUTTY_HEAD + " and " + PEM_SECRET]
+# A label left empty at the end of its line (a key, a Bearer word) never takes the next line's own label as its value.
+LABEL_ON_NEXT_LINE = [head + newline + line.format(SECRET) for head, newline, line in itertools.product(
+    ("auth:\n  password:", "DB_PASSWORD=", "secret:", "password%3D", "token:", "passphrase:", "github_token:",
+     "account_key:", "pwd =", "Authorization: Bearer", "the token type is bearer"),
+    ("\n", "\r\n", "\n\n"),
+    ("  cookie: sessionid={}", "Set-Cookie: sid={}; Path=/", "X-Auth-Token: {}", "x-api-token: {}",
+     "X-Amz-Security-Token: {}", "db_password: {}", "  client_secret: {}", "'X-Amz-Security-Token': '{}'",
+     '"X-Auth-Token": "{}"'))]
+# A quoted value that holds a token of a known format is masked whole, the token and the text around it.
+SPLIT_QUOTED_VALUES = [
+    "'X-Auth-Token': '" + "gl" + "pat-AbCdEfGhIjKlMnOpQrSt, " + SECRET + "'",
+    'password: "' + SECRET + " " + "sk-" + "ant-AbCdEfGhIjKlMnOpQrStUv " + SECRET + '"',
+    'secret = "https://hooks.' + "slack.com/services/T0/B0/AbCdEfGh " + SECRET + '"']
+# PuTTY key bodies: a Comment field that names Private-MAC, and body lines with no field labels after a line prefix
+# that holds base64 characters (a timestamp, a grep file name) or a short first line.
+PUTTY_BODIES = [head + "\nEncryption: none\nComment: " + comment + "\nPublic-Lines: 1\n" + PUBLIC_LINE
+                + "\nPrivate-Lines: 1\n" + SECRET + mac for head, comment, mac in itertools.product(
+                    (PUTTY_HEAD, "PuTTY-User-Key-File-2: ssh-rsa"), ("private-mac: none", "Private-MAC : n/a"),
+                    ("\nPrivate-MAC: " + HEX, ""))] + [
+    "\n".join(prefix + line for line in (PUTTY_HEAD, PUBLIC_LINE, SECRET))
+    for prefix in ("2026-12-01 10:00:00 ", "key.ppk:")] + [PUTTY_HEAD + "\nAAAAC3NzaC1lZDI1\n" + SECRET]
 # (line, the part that must not survive); header, query-string, assigned and prefixed token formats.
 FORMATS = [
     ("Cookie: sessionid=" + SECRET, SECRET),
@@ -45,7 +103,206 @@ FORMATS = [
     ("hook " + "https://hooks." + "slack.com/services/T0000/B0000/" + SECRET, SECRET),
     ("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\n" + SECRET
      + "\nPrivate-MAC: " + "ab12" * 8, SECRET),
+    # Cookie headers anywhere on a line, in JSON or HAR pairs and in a dict repr.
+    ("> Cookie: sessionid=" + SECRET, SECRET),
+    ("< Set-Cookie: sid=" + SECRET + "; Path=/; HttpOnly", SECRET),
+    ('{"name": "Cookie", "value": "sessionid=' + SECRET + '"}', SECRET),
+    ('{"Cookie": "sessionid=' + SECRET + '"}', SECRET),
+    ("{'Set-Cookie': 'sid=" + SECRET + "; Path=/'}", SECRET),
+    ("2026-01-01T00:00:00Z INFO request headers: Cookie: sessionid=" + SECRET, SECRET),
+    ("Cookie: jwt=" + FAKE["jwt"] + "; sessionid=" + SECRET, SECRET),
+    ("Cookie: [REDACTED:jwt:0123abcd]; sessionid=" + SECRET, SECRET),
+    # Authorization values of any scheme, short Bearer values and signed request headers.
+    ("Authorization: SharedKey acct:" + SECRET + "=", SECRET),
+    ("Authorization: ApiKey " + SECRET, SECRET),
+    ("Authorization: Bearer " + SECRET[:12], SECRET[:12]),
+    ("Authorization: AWS4-HMAC-SHA256 Credential=EXAMPLE/20260101/us-east-1/s3/aws4_request, "
+     "SignedHeaders=host;x-amz-date, Signature=" + HEX, HEX),
+    # URL signatures in any case after ?, &, &amp; or ;.
+    ("https://bucket.example.com/k?X-Amz-Expires=3600&X-Amz-Signature=" + HEX, HEX),
+    ("https://store.example.com/c?sv=2022&amp;sig=" + SECRET, SECRET),
+    ("https://store.example.com/c?Sig=" + SECRET, SECRET),
+    ("https://storage.example.com/b/o?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=" + HEX, HEX),
+    ("https://store.example.com/c;signature=" + SECRET, SECRET),
+    # Quoted values and apostrophes in a plain header run on to the end of the line.
+    ('Cookie: sid="' + SECRET + '"', SECRET),
+    ('Set-Cookie: sid="' + SECRET + '"; Path=/', SECRET),
+    ("Cookie: pref=it's; sid=" + SECRET, SECRET),
+    ('Cookie: a="x"; sid=' + SECRET, SECRET),
+    ('{"Cookie": "a=\\"x\\"; sid=' + SECRET + '"}', SECRET),
+    ('Authorization: Digest username="' + SECRET + '", realm="r", response="' + HEX + '"', SECRET),
+    ('Authorization: Digest username="u", realm="r", response="' + HEX + '"', HEX),
+    ('Authorization: Basic "' + SECRET + '"', SECRET),
+    ('{"Authorization": "Digest username=\\"u\\", response=\\"' + HEX + '\\""}', HEX),
+    # A PuTTY key whatever its lines carry before them: a diff, a Markdown quote, a comment or a log timestamp; a
+    # JSON-escaped one; and one cut off before its Private-MAC line.
+    *[("\n".join(prefix + line for line in PUTTY), SECRET)
+      for prefix in ("+", "> ", "# ", "// ", "2026-01-01T00:00:00Z INFO ")],
+    ('{"key": "' + "\\n".join(PUTTY) + '"}', SECRET),
+    ("\n".join("# " + line for line in PUTTY[:4]) + "\n# more", SECRET),
+    # A plain header value runs to the end of the line, even when it opens with a quote.
+    ('Cookie: "abc"; sid=' + SECRET, SECRET),
+    ('request Cookie: "abc"; sid=' + SECRET, SECRET),
+    ('Authorization: "abc" ' + SECRET, SECRET),
+    ('document.cookie = "sid=' + SECRET + '"', SECRET),
+    # HAR header pairs, pretty-printed or on one line, in any case.
+    ('{\n  "name": "Cookie",\n  "value": "' + SECRET + '"\n}', SECRET),
+    ('{\r\n\t"name": "Proxy-Authorization",\r\n\t"value": "Basic ' + SECRET + '"\r\n}', SECRET),
+    ('{"name": "SET-COOKIE", "value": "' + SECRET + '"}', SECRET),
+    ('{"name": "authorization", "value": "' + SECRET + '"}', SECRET),
+    *[(text, secret) for text in PUTTY_SHAPES + NEXT_LINE_VALUES for secret in (SECRET, HEX) if secret in text],
+    *[(text, SECRET) for text in LABEL_ON_NEXT_LINE + SPLIT_QUOTED_VALUES + PUTTY_BODIES],
+    *[(name + SECRET + tail, SECRET) for name, tail in (("TOKEN_COUNTER=", ""), ("token_types: ", ""),
+                                                       ('{"token_typed": "', '"}'), ("token-limits: ", ""),
+                                                       ("token_endpoints=", ""), ("token_type_hint: ", ""))],
 ]
+# Text the redactor must leave exactly as it is.
+BENIGN = [
+    "tokenizer = load_model()", "password: none", "the token budget is 4",
+    "Authorization: Bearer [REDACTED:bearer-token:0123abcd]",
+    # A cookie label masks only a value that holds a cookie pair (name=value).
+    "the Set-Cookie: header lacks the Secure flag", "cookie = consent banner shown", "document.cookie = x",
+]
+# Known over-redaction (a limit of this version): these values are not secrets but are masked. (text, the part that
+# is masked). A later version that keeps them must change this list on purpose.
+OVER_REDACTED = [
+    ('{"token_type": "bearer"}', "bearer"),
+    ("token_endpoint: https://login.example.com/oauth2/token", "login.example.com"),
+    ("next_page_token=abcdefgh1234", "abcdefgh1234"), ('{"nextPageToken": "abcdefgh1234"}', "abcdefgh1234"),
+    ("token_count=1234567", "1234567"), ("token_limit=1000000", "1000000"),
+    ("The file starts with PuTTY-User-Key-File-2: ssh-rsa as its header.\nFinding F-02 stays", "Finding F-02"),
+]
+
+# Shapes where an earlier fix round masked less than 73d4d18 or v0.2.0 did: (name, texts, secrets, the oracles that
+# mask every secret in every text). Values are made up and built at run time.
+KV = "Kp7" + "Lm2" * 5
+VV = "Vt4" + "Rn8" * 5
+PUB = "AAAA" + "Qm9vYmFy" * 5
+PRIV = "AAAA" + "c2VjcmV0" * 5
+FULL_PUTTY = [PUTTY_HEAD, "Encryption: none", "Comment: demo", "Public-Lines: 1", PUB, "Private-Lines: 1", PRIV]
+REGRESSIONS = [
+    ("NBSP between Bearer and its value", ["rejected Bearer " + SECRET + ": token expired\n"], [SECRET],
+     ("73d4d18", "v0.2.0")),
+    ("a newline between Bearer and its value",
+     ["Authorization: Bearer" + gap + SECRET + tail for gap in ("\n", "\r\n", " \n") for tail in (": expired\n", ":\n")]
+     + ["bearer\r\n" + SECRET + ":\r\n"], [SECRET], ("73d4d18", "v0.2.0")),
+    ("a PuTTY key with a blank line after its header",
+     [newline.join(prefix + line for line in (PUTTY_HEAD, "", PUB, PRIV)) + newline
+      for prefix in ("", "+", "# ", "> ", "2026-01-01T00:00:00Z ") for newline in ("\n", "\r\n")], [PUB, PRIV],
+     ("73d4d18",)),
+    ("a PuTTY key with 'Private Lines' written with a space", [PUTTY_HEAD + "\nPrivate Lines: 1\n" + PRIV + "\n"],
+     [PRIV], ("73d4d18",)),
+    ("a PuTTY key with a field label without a colon", [PUTTY_HEAD + "\nEncryption - none\n" + PRIV + "\n"], [PRIV],
+     ("73d4d18",)),
+    ("an empty key label before an escaped PuTTY key on a diff line",
+     [label + "\n+" + PUTTY_HEAD + "\\n" + PUB + "\\n" + PRIV + "\n"
+      for label in ("token=", "password:", "client_secret:", "X-Auth-Token:", "Authorization: Bearer")], [PUB, PRIV],
+     ("73d4d18",)),
+    ("an empty key label before a cookie line",
+     [label + "\n" + name + ":sid=" + KV + "; csrf=" + VV + "\n"
+      for label in ("X-Api-Key:", "token=", "password:", "secret :", "client_secret:")
+      for name in ("Cookie", "Set-Cookie")], [KV, VV], ("73d4d18",)),
+    ("an empty key label before an x- session header",
+     [label + "\n" + name + ":" + KV + " " + VV + "\n" for label in ("password:", "token=", "X-Api-Key:")
+      for name in ("X-Auth-Token", "x-session-id", "X-Amz-Security-Token")], [KV, VV], ("73d4d18",)),
+    ("a dangling Bearer before a long x- header name",
+     ["Authorization: Bearer\nX-Session-Token-Id:" + KV + " " + VV + "\n"], [KV, VV], ("73d4d18",)),
+    ("an empty token value before the next key",
+     ["[db]\ntoken =\npassword = " + KV + "\n", "TOKEN=\r\nDB_PASSWORD = " + KV, "token=\n\taccessToken = " + KV,
+      'token=\n"aws_secret_access_key":"' + KV + '"'], [KV], ("v0.2.0",)),
+    ("text after a PuTTY key whose MAC label differs",
+     ["\n".join(FULL_PUTTY) + "\n" + mac + "ab12" * 16 + "\n* Cookie sid=" + KV + "\n"
+      for mac in ("Private-MAC : ", "private-mac: ", '"Private-MAC": ')], [PRIV, KV], ("73d4d18",)),
+]
+HOSTILE_BYTES = 200 * 1024
+HOSTILE_SECONDS = 2.0
+
+
+def hostile(head, unit, tail=""):
+    """One line of about HOSTILE_BYTES: head, unit repeated, tail."""
+    return head + unit * ((HOSTILE_BYTES - len(head) - len(tail)) // len(unit)) + tail
+
+
+# Shapes that make a pattern retry the rest of a long line; each must still finish quickly.
+HOSTILE = [
+    hostile("x-", "token"), hostile("x-", "sessionauthtoken-"), hostile("", "x_secret_"),
+    hostile("", "a.", "@"), hostile("", "a@"), hostile("", "-"),
+    hostile("Cookie:", " ", "x"), hostile("", "cookie"), hostile("", "Set-Cookie "),
+    hostile('{"name": "Cookie", ', " "), hostile('"name": "cookie", "value": "', "a"),
+    hostile("Authorization:", " ", "basic"), hostile("Authorization: ", "a"), hostile("", "Authorization: x "),
+    hostile("Authorization: AWS4 x", " Signature"), hostile("", "authorization: bearer "), hostile("Bearer ", "a"),
+    hostile("", "?sig="), hostile("", "&amp;sig="), hostile("", "?X-Amz-Signature"), hostile("", ";Signature"),
+    hostile("", "token_type_"), hostile("", "next_page_token"),
+    hostile("", "PuTTY-User-Key-File-1:"), hostile("PuTTY-User-Key-File-1: ", "a"),
+    hostile("", "PuTTY-User-Key-File-1: x\nEncryption: none\n"), hostile("", "PuTTY-User-Key-File-1: x\n+Encryption: \n"),
+    hostile("PuTTY-User-Key-File-1: ", "a\n"), hostile("", "PuTTY-User-Key-File-1: Private-Lines: 9\n"),
+    hostile("", "PuTTY-User-Key-File-1: x\n" + "A" * 40 + ".x\n"), hostile("", "] cookie: a=b secret=\n"),
+    hostile('{\n  "name": "Cookie",', "\n "), hostile("", '"name": "cookie",\n'), hostile("", ' "name": "Authorization",\n'),
+    hostile("", '{\n  "name": "Set-Cookie",\n  "value": '), hostile("", "x cookie: a\n"), hostile("x cookie: ", "a"),
+    hostile("x-", "a-", "token: value"), hostile("x-", "tokena-"), hostile("[\n", '{\n  "name": "Cookie",\n  "value": "a"\n},\n'),
+    hostile("secret:", "\n"), hostile("bearer", "\n"), hostile("x:", " \n"),
+    hostile("", "token=\npassword"), hostile("token=\n", "password="), hostile("", "x-session-id: a password:\n"),
+    hostile("token=\npassword", " "), hostile("", 'token=\n"secret"'), hostile("Cookie: a bearer\n", "a"),
+]
+
+# The differential corpus: every shape is built from a line prefix, a label, a separator, a value and a suffix. Each
+# secret is a made-up value built at run time and appears once, so its absence from the output means it was masked.
+VALUE = "Vq7" + "kP3" * 5
+SHORT = "Sh0" + "rtV"
+LONG = "Lg5" + "mN8" * 60
+PEM_BODY = "MIIEpQ" + "Pk9" * 5
+PUTTY_BODY = "Pt7" + "yR2" * 5
+HAR_BODY = "Hv4" + "wQ6" * 5
+PEM_BLOCK = "-----BEGIN " + "RSA PRIVATE KEY-----\n" + PEM_BODY + "\n-----END " + "RSA PRIVATE KEY-----"
+PUTTY_KEY = ["PuTTY-User-Key-File-3: ssh-ed25519", "Encryption: none", "Comment: demo", "Public-Lines: 1", "AAAAC3Nz",
+             "Private-Lines: 1", PUTTY_BODY, "Private-MAC: " + "ab12" * 8]
+LINE_PREFIXES = ("", "> ", "+", "# ", "// ", "2026-01-01T00:00:00Z INFO ")
+PREFIXES = LINE_PREFIXES + ('"', "[REDACTED:jwt:0123abcd] ", FAKE["jwt"] + " ", FAKE["aws-access-key-id"] + " ",
+                            "\u00a0", "[db]\ntoken =\n")
+SCHEMES = ("", "Basic ", "Token ", "Digest ", "Negotiate ", "NTLM ", "Bearer ", "SharedKey ", "ApiKey ",
+           "AWS4-HMAC-SHA256 ")
+# (label, text between the separator and the value)
+LABELS = [(name, "") for name in ("Cookie", "Set-Cookie", "cookie", "document.cookie")] + [
+    ("Authorization", scheme) for scheme in SCHEMES] + [
+    ("AUTHORIZATION", ""), ("Proxy-Authorization", "Basic "), ("x-api-token", ""), ("x-" + "n" * 90 + "-token", ""),
+    ("token", ""), ("api_key", ""), ("password", ""), ("page_token", ""), ("pageToken", ""), ("FB_PAGE_TOKEN", ""),
+    ("next_page_token", ""), ("nextPageToken", ""), ("token_type", ""), ("?sig", ""), ("&X-Amz-Signature", ""),
+    ("Bearer", ""), ("X-Session-Token-Id", ""), ("secret ", "")]
+SEPARATORS = (": ", ":", "=", " = ", '": ', "': ", ":\t", "", "\n", "=\n", "\u00a0")
+# (value, the secret in it)
+VALUES = [("", None), (VALUE, VALUE), ("sid=" + VALUE, VALUE), ('"' + VALUE + '"', VALUE), ("'" + VALUE + "'", VALUE),
+          ('"sid=' + VALUE + '"', VALUE), (SHORT, SHORT), ("s=" + SHORT, SHORT), (LONG, LONG), ("sid=" + LONG, LONG),
+          ("password = " + VALUE, VALUE), ('"aws_secret_access_key":"' + VALUE + '"', VALUE)]
+# (suffix, the secret in it)
+SUFFIXES = [("; Path=/", None), (PEM_BLOCK, PEM_BODY), ("\n" + PEM_BLOCK, PEM_BODY)] + [
+    ("\n" + "\n".join(prefix + line for line in PUTTY_KEY), PUTTY_BODY) for prefix in LINE_PREFIXES] + [
+    ("\n" + "\n\n".join(PUTTY_KEY[:-1]), PUTTY_BODY), (' "' + "\\n".join(PUTTY_KEY) + '"', PUTTY_BODY),
+    ('\n{\n  "name": "Cookie",\n  "value": "' + HAR_BODY + '"\n}', HAR_BODY),
+    # PuTTY keys with a blank line after the header, a label with a space or without a colon, a MAC label in
+    # another case, and a JSON-escaped one.
+    ("\n" + PUTTY_KEY[0] + "\n\n" + "\n".join(PUTTY_KEY[1:]), PUTTY_BODY),
+    ("\n" + PUTTY_KEY[0] + "\nPrivate Lines: 1\n" + PUTTY_BODY, PUTTY_BODY),
+    ("\n" + PUTTY_KEY[0] + "\nEncryption - none\n" + PUTTY_BODY, PUTTY_BODY),
+    ("\n" + "\n".join(PUTTY_KEY[:-1]) + "\nprivate-mac : " + "ab12" * 8 + "\nCookie sid=" + HAR_BODY, PUTTY_BODY),
+    (" " + "\\n".join(PUTTY_KEY), PUTTY_BODY)]
+
+
+def differential_corpus():
+    """(text, [secrets]): every label with every separator and value, then every suffix after an empty or plain
+    value, each behind a few prefixes taken in turn, so every prefix meets every label and the run stays short."""
+    shapes = itertools.product(LABELS, SEPARATORS, VALUES)
+    for index, ((label, scheme), sep, (value, secret)) in enumerate(shapes):
+        for turn in range(4):
+            yield PREFIXES[(index + turn * 3) % len(PREFIXES)] + label + sep + scheme + value, [secret]
+    shapes = itertools.product(LABELS, (": ", "="), VALUES[:2], SUFFIXES)
+    for index, ((label, scheme), sep, (value, secret), (suffix, inner)) in enumerate(shapes):
+        for turn in range(3):
+            yield PREFIXES[(index + turn * 4) % len(PREFIXES)] + label + sep + scheme + value + suffix, [secret, inner]
+
+
+@functools.lru_cache(maxsize=None)
+def redacted_now(text):
+    return rd.redact(text)[0]
 
 
 class Redact(unittest.TestCase):
@@ -129,12 +386,17 @@ class Redact(unittest.TestCase):
         self.assertNotIn("b3BlbnNzaC1rZXk", cut)
 
     def test_long_hostile_input_completes(self):
-        hostile = "x_secret_" * 455 + " " + "a." * 2000 + "@" + " " + "-" * 4000 + " " + "a@" * 2000
-        text, _ = rd.redact(hostile)
+        mixed = "x_secret_" * 455 + " " + "a." * 2000 + "@" + " " + "-" * 4000 + " " + "a@" * 2000
+        text, _ = rd.redact(mixed)
         self.assertEqual(len(text.split()), 4)
-        for line in ("Cookie:" + " " * 4000 + "x", "x-" + "token-" * 2000, "Authorization:" + " " * 4000 + "basic",
-                     "?sig=" * 3000, "PuTTY-User-Key-File-1:" * 1000):
+        slow = []
+        for line in HOSTILE:
+            began = time.perf_counter()
             rd.redact(line)
+            seconds = time.perf_counter() - began
+            if seconds >= HOSTILE_SECONDS:
+                slow.append((line[:24], round(seconds, 1)))
+        self.assertEqual(slow, [])
 
     def test_header_and_token_formats_are_masked(self):
         for line, secret in FORMATS:
@@ -143,9 +405,26 @@ class Redact(unittest.TestCase):
             self.assertNotIn(secret, text, line)
 
     def test_new_formats_leave_benign_text_alone(self):
-        for line in ("tokenizer = load_model()", "password: none", "the token budget is 4",
-                     "Authorization: Bearer [REDACTED:bearer-token:0123abcd]"):
+        for line in BENIGN:
             self.assertEqual(rd.redact(line), (line, Counter()), line)
+
+    def test_a_putty_key_cut_off_is_masked_to_the_end_of_the_text(self):
+        for key in ("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\n" + SECRET + "\n\nmore",
+                    "\n\n".join(PUTTY[:4])):
+            text, counts = rd.redact("before\n" + key)
+            self.assertEqual(counts["private-key"], 1, key)
+            self.assertTrue(text.startswith("before\n[REDACTED:private-key:") and text.endswith("]"), text)
+
+    def test_a_quoted_header_name_ends_its_value_at_the_closing_quote(self):
+        text, _ = rd.redact('{"Cookie": "sid=' + SECRET + '", "Accept": "text/html"}')
+        self.assertNotIn(SECRET, text)
+        self.assertTrue(text.endswith('", "Accept": "text/html"}'), text)
+
+    def test_cookie_value_after_an_earlier_tag_is_masked_to_the_end_of_the_line(self):
+        text, _ = rd.redact("Cookie: [REDACTED:jwt:0123abcd]; sessionid=" + SECRET + "; theme=dark\nnext line")
+        self.assertTrue(text.startswith("Cookie: [REDACTED:jwt:0123abcd]; [REDACTED:"), text)
+        self.assertNotIn("theme=dark", text)
+        self.assertTrue(text.endswith("\nnext line"))
 
     def test_fingerprints_are_keyed_per_run(self):
         self.assertNotIn(hashlib.sha256(b"summer2024").hexdigest()[:8], rd._tag("assigned-secret", "summer2024"))
@@ -160,6 +439,58 @@ class Redact(unittest.TestCase):
             text, counts = rd.redact(sample)
             self.assertNotIn("QQQQQQ", text, sample)
             self.assertEqual(sum(counts.values()), 1, sample)
+
+
+class Differential(unittest.TestCase):
+    """Every secret value an earlier redactor masked is masked now; the list of exceptions is empty."""
+
+    def assert_masks_what(self, oracle):
+        shapes, offenders = 0, []
+        for text, secrets in differential_corpus():
+            shapes += 1
+            before = oracle.redact(text)[0]
+            for secret in secrets:
+                if secret is not None and secret not in before and secret in redacted_now(text):
+                    offenders.append((text[:120], secret[:12]))
+        self.assertGreaterEqual(shapes, 20000)
+        self.assertFalse(offenders, f"{len(offenders)} of {shapes} shapes keep a secret; first 5: {offenders[:5]}")
+
+    def test_nothing_the_73d4d18_redactor_masked_is_kept_now(self):
+        self.assert_masks_what(BASELINE)
+
+    def test_nothing_the_v020_redactor_masked_is_kept_now(self):
+        self.assert_masks_what(BASELINE_V020)
+
+    def test_the_session_header_pattern_matches_what_it_matched_before(self):
+        def pattern(module):
+            found = [p for kind, p, _ in module.PATTERNS if kind == "session-header"]
+            return found[0]
+        old, new = pattern(BASELINE), pattern(rd)
+        names = ("cookie", "Set-Cookie", "x-auth-token", "X-Session-Token-Id", "x-tokens", "x-n-session-n", "x-",
+                 "x-token-", "X-AUTH", "x-api-key", "x-" + "a" * 300 + "auth", "xauth-token", "x-\u017fession")
+        texts = [text for text, _ in differential_corpus()] + [
+            prefix + name + gap + ":" + gap2 + value for prefix in ("", " ", "\t", "a\n", "> ")
+            for name in names for gap in ("", " ", "\t") for gap2 in ("", " ") for value in ("", "v", "a b", "\nv")]
+        for text in texts:
+            spans = [[(m.span(), m.span("v")) for m in p.finditer(text)] for p in (old, new)]
+            self.assertEqual(spans[0], spans[1], repr(text[:80]))
+
+
+class Regressions(unittest.TestCase):
+    def test_shapes_an_earlier_fix_round_kept_are_masked(self):
+        for name, texts, secrets, oracles in REGRESSIONS:
+            for text in texts:
+                for oracle in oracles:  # the case is one the oracle masks, so it pins a real regression
+                    out = ORACLES[oracle].redact(text)[0]
+                    self.assertFalse([s for s in secrets if s in out], f"{oracle} keeps it: {name}: {text!r}")
+                with self.subTest(name=name, text=text):
+                    out, counts = rd.redact(text)
+                    self.assertGreater(sum(counts.values()), 0)
+                    self.assertEqual([s[:6] for s in secrets if s in out], [], out)
+
+    def test_known_over_redaction_is_kept_until_narrowed_on_purpose(self):
+        for text, masked in OVER_REDACTED:
+            self.assertNotIn(masked, rd.redact(text)[0], text)
 
 
 class Financial(unittest.TestCase):

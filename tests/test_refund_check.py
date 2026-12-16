@@ -100,9 +100,9 @@ class Checks(unittest.TestCase):
         found = pairs(export([PAID], [refund("r1", 9000), refund("r2", 9000, currency=" EUR ")]))
         self.assertIn(("REF-OVER", "pay-é1"), found)
         self.assertIn(("REF-CURRENCY", "r2"), found)
-        for status in ("Succeeded", " succeeded "):
+        for status in ("Succeeded", " succeeded ", "succeeded ", "SUCCEEDED"):
             found = pairs(export([dict(PAID, status=status)], [refund("r1", 100)]))
-            self.assertNotIn(("REF-STATUS", "r1"), found, status)
+            self.assertIn(("REF-STATUS", "r1"), found, status)
         with self.assertRaises(ValueError):
             rc.check(export([PAID], [refund("r1", 100)], approval_threshold={"EUR": 5000, "eur": 6000}))
         found = pairs(export([PAID], [refund("r1", 9000), refund("r2", 9000, currency="USD")]))
@@ -131,6 +131,19 @@ class Checks(unittest.TestCase):
                                          refund("r2", 2500, idempotency_key="k1")]))
         self.assertIn(("REF-DUP", "r2"), same_key)
         self.assertNotIn(("REF-REPLAY", "r2"), same_key)
+
+    def test_a_key_of_only_spaces_is_no_key_for_replay(self):
+        for first, second in ((" ", "  "), ("", "\t"), (" ", " "), ("k1", " ")):
+            found = pairs(export([PAID], [refund("r1", 2500, idempotency_key=first),
+                                          refund("r2", 2500, idempotency_key=second)]))
+            self.assertIn(("REF-REPLAY", "r2"), found, (first, second))
+            self.assertEqual(("REF-DUP", "r2") in found, first == second != "", (first, second))
+
+    def test_a_repeated_key_of_only_spaces_is_a_duplicate(self):
+        for key, amounts in ((" ", (100, 200)), ("　", (83, 47)), (" ", (2500, 2500))):
+            found = pairs(export([PAID], [refund("r1", amounts[0], idempotency_key=key),
+                                          refund("r2", amounts[1], idempotency_key=key)]))
+            self.assertIn(("REF-DUP", "r2"), found, (key, amounts))
 
     def test_a_keyed_refund_equal_to_an_earlier_keyless_one_is_flagged(self):
         found = rc.check(export([PAID], [refund("r1", 2500, idempotency_key="k1"), refund("r2", 2500),

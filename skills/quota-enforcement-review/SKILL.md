@@ -44,7 +44,7 @@ license: Apache-2.0
    Add `--json` for machine-readable output.
    The script buckets usage by UTC hour, day or month per tenant and metric. This matches the owner's windows only when they are UTC calendar hours, days or months. For local-time, anniversary-anchored or rolling windows, treat a QTA-OVER, and a clean run, as indicative only. Confirm against the owner's own window rule from step 1. It reports:
    - QTA-OVER (High): units in one window bucket exceed the limit.
-   - QTA-DUP (High): a usage id appears more than once for the same tenant and metric, which is double metering. The repeat is not summed again.
+   - QTA-DUP (High): a usage id appears more than once, under any tenant or metric, which is double metering. A repeat for the same tenant and metric is not summed again; under another tenant or metric it is still summed there.
    - QTA-NONPOSITIVE (Medium): units that are zero, negative or not an integer. They are not summed. Units or a limit of 10^18 or more either way are out of range and reported here too; such a limit is not compared.
    - QTA-NO-LIMIT (Medium): usage for a tenant and metric that has no limit.
    - QTA-BAD-TIME (Medium): a time that is missing, unparsable or has no time zone.
@@ -63,4 +63,4 @@ Write findings into the report template in the `engagement-scope-gate` skill, hi
 
 ## Scripts
 
-- `${CLAUDE_SKILL_DIR}/scripts/quota_check.py`: checks a usage export against its limit table. It exits 0 with no findings, 1 with findings, and 2 for bad input (a missing path, a folder, an empty file, bytes that are not UTF-8, an export with no records at all, or JSON that is invalid or not the expected shape), as one line. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.
+- `${CLAUDE_SKILL_DIR}/scripts/quota_check.py`: checks a usage export against its limit table. It exits 0 with no findings, 1 with findings, and 2 for bad input (a missing path, a folder, an empty file, bytes that are not UTF-8, an export with no records at all, a repeated JSON key, or JSON that is invalid or not the expected shape), as one line. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.

@@ -28,9 +28,10 @@ from collections import Counter
 TAG = re.compile(r"(\[REDACTED:[a-z0-9-]+:[0-9a-f]{8}\])")
 # A key name such as DB_PASSWORD or aws_secret_access_key: one name token of at most 80 characters that holds a key
 # word. It may start only where a token starts, and the lookahead is bounded, so the scan stays linear on long input.
-KEY = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token"
-       r"|auth[_-]?token|token(?![A-Za-z])|passphrase|account[_-]?key|shared[_-]?access[_-]?key))[A-Za-z0-9_-]{1,80}"
-       r"[\"']?\s*(?:[:=]|%3[dD])\s*")
+KEY_NAME = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token"
+            r"|auth[_-]?token|token(?![A-Za-z])|passphrase|account[_-]?key|shared[_-]?access[_-]?key))[A-Za-z0-9_-]{1,80}")
+SEPARATOR = r"[\"']?\s*(?:[:=]|%3[dD])\s*"
+KEY = KEY_NAME + SEPARATOR
 _RUN_KEY = secrets.token_bytes(32)  # fresh for each run: a tag never matches across runs
 
 
@@ -74,9 +75,10 @@ PATTERNS = (
     ("webhook-url", re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"), None),
     ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[ \t]*:[ \t]*(?:basic|token|digest|negotiate|ntlm)"
                                r"[ \t]+(?P<v>\S{6,})"), None),
-    # The value starts at a non-space, so the label before an existing tag is never tagged again.
-    ("session-header", re.compile(r"(?im)^[ \t]*(?:(?:set-)?cookie|x-[a-z0-9-]*(?:token|session|auth)[a-z0-9-]*)"
-                                  r"[ \t]*:[ \t]*(?P<v>\S[^\n]*)"), None),
+    # The value starts at a non-space, so the label before an existing tag is never tagged again. An x- header name is
+    # read once as a whole and holds token, session or auth, so a long name is never retried at each of its key words.
+    ("session-header", re.compile(r"(?im)^[ \t]*(?:(?:set-)?cookie|x-(?=[a-z0-9-]*?(?:token|session|auth))"
+                                  r"(?=(?P<n>[a-z0-9-]*))(?P=n))[ \t]*:[ \t]*(?P<v>\S[^\n]*)"), None),
     ("url-secret", re.compile(r"(?<=[?&]sig=)(?P<v>[^&\s\"']{6,})"), None),
     ("bearer-token", re.compile(r"(?i)\bbearer\s+(?P<v>[A-Za-z0-9._~+/-]{16,}=*)"), None),
     ("card-number", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,}(?!\d)"), luhn_ok),
@@ -90,6 +92,55 @@ PATTERNS = (
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
                          r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"), None),
 )
+# A key whose value is on the next line can take the next line's key name as its value (token =, then
+# password = <value>), and a header value can run on to a key label or a Bearer word left empty at the end of its
+# line. The value that follows such a tag, in the forms assigned-secret masks, is masked too: after a tag that ends in
+# a key name once a separator follows, after a tag that ends in a key label or a Bearer word at once. Only the last
+# KEY_TAIL characters of a tagged text are read (a key name is at most 80), so the check stays linear.
+ENDS_IN_NAME = re.compile(KEY_NAME + r"\Z")
+ENDS_IN_LABEL = (re.compile(KEY_NAME + SEPARATOR + r"\Z"), re.compile(r"(?i)\bbearer\s*\Z"))
+KEY_TAIL = 120
+VALUE_FORMS = (r"\"(?P<v>[^\"\n]{6,})\"", r"'(?P<v>[^'\n]{6,})'", r"(?!bearer\s)(?P<v>[^\s\"',;]{6,})")
+AFTER_NAME = tuple(re.compile(SEPARATOR + form) for form in VALUE_FORMS)
+AFTER_LABEL = tuple(re.compile(r"\s*" + form) for form in VALUE_FORMS)
+# (kind, pattern, needs a cookie pair): header and assigned values, masked after every pattern above on the whole
+# text, so a tag inside a value never splits it: an existing tag inside the value is kept and the text around it is
+# masked. The value of a quoted header name (JSON, a dict repr) that opens with the same quote, and the value of a HAR
+# name/value pair, run to the closing quote, past escaped quotes; any other value runs to the end of the line. Away
+# from the start of a line a cookie label masks only a value that holds a cookie pair (name=value), so report wording
+# about cookies is kept. Bearer values after an Authorization label are left to the bearer-token patterns.
+COOKIE = r"(?i)\b(?:set-)?cookie"
+AUTH = r"(?i)\b(?:proxy-)?authorization"
+UNQUOTED = r"(?:[\"'][ \t]*{0}[ \t]*(?![\"'])|[ \t]*{0}[ \t]*)"  # a plain name, or a quoted one with a plain value
+HAR = r"(?i)\"name\"\s{{0,200}}:\s{{0,200}}\"{0}\"\s{{0,200}},\s{{0,200}}\"value\"\s{{0,200}}:\s{{0,200}}\""
+SCHEME = r"(?!bearer\b)(?:[A-Za-z][A-Za-z0-9-]*[ \t]+)?"
+DQ_VALUE = r"(?P<v>(?:[^\s\"\\]|\\.)(?:[^\n\"\\]|\\.)*)"  # after an opening " : up to the closing one
+SQ_VALUE = r"(?P<v>(?:[^\s'\\]|\\.)(?:[^\n'\\]|\\.)*)"  # after an opening ' : up to the closing one
+LINE_VALUE = r"(?P<v>\S[^\n]*)"
+LINE_PATTERNS = (
+    # URL signatures in any case after ?, &, &amp; or ;, and a Bearer value of any length after an Authorization label.
+    ("url-secret", re.compile(r"(?i)(?<=[?&;])(?:sig|signature|x-amz-signature|x-goog-signature)"
+                              r"=(?P<v>[^&\s\"']{6,})"), False),
+    ("bearer-token", re.compile(r"(?i)\b(?:proxy-)?authorization[\"']?[ \t]*:[ \t]*[\"']?bearer[ \t]+"
+                                r"(?P<v>[^\s\"']{6,})"), False),
+    ("assigned-secret", re.compile(KEY + r"\"(?P<v>[^\"\n]{6,})\""), False),
+    ("assigned-secret", re.compile(KEY + r"'(?P<v>[^'\n]{6,})'"), False),
+    # An unquoted value cut short by a tag inside it. A value never starts inside a tag.
+    ("assigned-secret", re.compile(KEY + r"(?!bearer\s|[0-9a-f]{8}\])(?P<v>[^\s\"',;]{6,})"), False),
+    ("session-header", re.compile(HAR.format(r"(?:set-)?cookie") + DQ_VALUE), False),
+    ("auth-header", re.compile(HAR.format(r"(?:proxy-)?authorization") + DQ_VALUE), False),
+    ("session-header", re.compile(COOKIE + "\"[ \t]*:[ \t]*\"" + DQ_VALUE), False),
+    ("session-header", re.compile(COOKIE + "'[ \t]*:[ \t]*'" + SQ_VALUE), False),
+    ("session-header", re.compile(COOKIE + UNQUOTED.format("[:=]") + LINE_VALUE), True),
+    ("auth-header", re.compile(AUTH + "\"[ \t]*:[ \t]*\"" + SCHEME + DQ_VALUE), False),
+    ("auth-header", re.compile(AUTH + "'[ \t]*:[ \t]*'" + SCHEME + SQ_VALUE), False),
+    ("auth-header", re.compile(AUTH + UNQUOTED.format(":") + SCHEME + LINE_VALUE), False),
+    # A cookie or x- session header that starts a line or follows an existing tag, to the end of the line.
+    ("session-header", re.compile(r"(?im)(?:^|(?<=\]))[ \t]*(?:(?:set-)?cookie|x-(?=[a-z0-9-]*?(?:token|session|auth))"
+                                  r"(?=(?P<n>[a-z0-9-]*))(?P=n))[ \t]*:[ \t]*" + LINE_VALUE), False),
+)
+# The part of a value piece that gets tagged: from its first to its last character that is not a space, ; or ,.
+CORE = re.compile(r"[^\s;,](?:[^\n]*[^\s;,])?")
 GROUP = re.compile(r"[ -]?[A-Za-z0-9]+")
 # UTF-32 marks first: the UTF-32 little-endian mark begins with the UTF-16 one.
 BOMS = (
@@ -146,9 +197,60 @@ def _valid_spans(whole, validator, lengths):
     return merged
 
 
+def _swap_value(match, new):
+    """The matched text with its "v" group replaced by `new`."""
+    start, end = match.span("v")
+    base = match.start()
+    whole = match.group(0)
+    return whole[:start - base] + new + whole[end - base:]
+
+
+def _mask_outside_tags(kind, value, counts):
+    """Tag each piece of `value` between existing tags, keeping the spaces, ; and , at either end of the piece."""
+    parts = TAG.split(value)  # odd indexes are tags
+    out = []
+    for i, part in enumerate(parts):
+        core = None if i % 2 else CORE.search(part)
+        if core:
+            counts[kind] += 1
+            part = part[:core.start()] + _tag(kind, core.group()) + part[core.end():]
+        out.append(part)
+    return "".join(out)
+
+
+def _mask_after_key_tags(text, follows, counts):
+    """Mask the value that follows each tag in `follows` in one of the forms given for it."""
+    out, last = [], 0
+    for found in TAG.finditer(text):
+        if found.group() not in follows:
+            continue
+        match = next(filter(None, (form.match(text, found.end()) for form in follows[found.group()])), None)
+        if match and match.start("v") >= last:  # a tag inside a value masked before still masks what follows it
+            out += [text[last:match.start("v")], _mask_outside_tags("assigned-secret", match.group("v"), counts)]
+            last = match.end("v")
+    return "".join(out) + text[last:]
+
+
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone."""
     counts = Counter()
+    follows = {}  # tag -> the value forms that may follow it, see AFTER_NAME
+
+    def tag(kind, value):
+        made = _tag(kind, value)
+        tail = value[-KEY_TAIL:]
+        if any(label.search(tail) for label in ENDS_IN_LABEL):
+            follows[made] = AFTER_LABEL
+        elif ENDS_IN_NAME.search(tail):
+            follows[made] = AFTER_NAME
+        return made
+
+    def mask_value(kind, needs_pair):
+        def replace(match):
+            if needs_pair and "=" not in match.group("v"):
+                return match.group(0)
+            return _swap_value(match, _mask_outside_tags(kind, match.group("v"), counts))
+        return replace
 
     def replacer(kind, validator):
         def replace(match):
@@ -162,16 +264,17 @@ def redact(text):
                 return "".join(out) + whole[last:]
             counts[kind] += 1
             if "v" not in match.re.groupindex:
-                return _tag(kind, whole)
-            start, end = match.span("v")
-            base = match.start()
-            return whole[:start - base] + _tag(kind, match.group("v")) + whole[end - base:]
+                return tag(kind, whole)
+            return _swap_value(match, tag(kind, match.group("v")))
         return replace
 
     for kind, pattern, validator in PATTERNS:
         parts = TAG.split(text)  # odd indexes are tags
         text = "".join(part if i % 2 else pattern.sub(replacer(kind, validator), part)
                        for i, part in enumerate(parts))
+    text = _mask_after_key_tags(text, follows, counts)
+    for kind, pattern, needs_pair in LINE_PATTERNS:
+        text = pattern.sub(mask_value(kind, needs_pair), text)
     return text, counts
 
 

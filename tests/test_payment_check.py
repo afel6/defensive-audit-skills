@@ -115,6 +115,18 @@ class Checks(unittest.TestCase):
         _, hits = found(export(orders=[order("o-3", 0)]))  # a free order with no payment stays as it is
         self.assertEqual(hits, set())
 
+    def test_non_integer_and_out_of_range_payments_cannot_hide_a_second_charge(self):
+        for odd in ("x", 10.5, True, 10**18):
+            code, hits = found(export(orders=[order("o-1", 1000, fulfilled=True)],
+                                      payments=[payment("p-1", "o-1"), payment("p-2", "o-1"),
+                                                payment("p-3", "o-1", odd)]))
+            self.assertEqual(code, 1, odd)
+            self.assertEqual(hits, {("PAY-INTEGER", "p-3"), ("PAY-AMOUNT", "p-1"), ("PAY-AMOUNT", "p-2")}, odd)
+        # The rest still adds up: the odd row is reported once and no mismatch is invented.
+        _, hits = found(export(orders=[order("o-1", 1000, fulfilled=True)],
+                               payments=[payment("p-1", "o-1"), payment("p-2", "o-1", "x")]))
+        self.assertEqual(hits, {("PAY-INTEGER", "p-2")})
+
     def test_repeated_payment_ids_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, out, err = run(SCRIPT, write(tmp, "dup.json", export(

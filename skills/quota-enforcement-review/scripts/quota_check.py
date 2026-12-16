@@ -8,14 +8,14 @@ Input:
   {"limits": [{"tenant": "t1", "metric": "api_calls", "limit": 1000, "window": "hour"}],
    "usage":  [{"id": "u1", "tenant": "t1", "metric": "api_calls", "units": 3, "at": "2026-12-15T10:05:00Z"}]}
   window is hour, day or month. Usage is bucketed by UTC hour, day or month per tenant and metric, and every
-  limit row is checked on its own. A usage id counts once per tenant and metric: a repeat there is QTA-DUP (double
-  metering), not summed again.
+  limit row is checked on its own. A usage id that appears more than once is QTA-DUP (double metering). A repeat
+  for the same tenant and metric is not summed again; under another tenant or metric it is still summed there.
 
 Checks:
   QTA-OVER          HIGH    units in one window bucket exceed the limit
   QTA-NONPOSITIVE   MEDIUM  units is zero, negative or not an integer, or units or a limit is out of range
                             (10^18 or more either way); such units are not summed and such a limit is not compared
-  QTA-DUP           HIGH    a usage id appears more than once for the same tenant and metric (double metering)
+  QTA-DUP           HIGH    a usage id appears more than once, under any tenant or metric (double metering)
   QTA-NO-LIMIT      MEDIUM  usage for a tenant and metric that has no limit
   QTA-BAD-TIME      MEDIUM  a time that is missing, unparsable or has no time zone
 
@@ -107,14 +107,16 @@ def audit(export):
                          "message": message.translate(CONTROL)})
 
     limited = {(row["tenant"], row["metric"]) for row in export["limits"]}
-    seen, counted, unlimited = set(), {}, {}
+    ids, events, counted, unlimited = set(), set(), {}, {}
     for row in export["usage"]:
         rid, pair, units = row["id"], (row["tenant"], row["metric"]), row.get("units")
         moment = parse_time(row.get("at"))
-        if (pair, rid) in seen:
-            add("QTA-DUP", rid, "usage id appears more than once for the same tenant and metric (double metering)")
+        if rid in ids:
+            add("QTA-DUP", rid, "usage id appears more than once (double metering)")
+        if (pair, rid) in events:  # the same event again: not summed twice
             continue
-        seen.add((pair, rid))
+        ids.add(rid)
+        events.add((pair, rid))
         if out_of_range(units):
             add("QTA-NONPOSITIVE", rid, "units out of range (10^18 or more either way); not summed")
         elif not is_int(units):
@@ -207,11 +209,11 @@ def self_test():
         ("zero, negative, float and bool units", found([ev("a", 0), ev("b", -1), ev("c", 1.5), ev("d", True)])
          == ["QTA-NONPOSITIVE"]),
         ("a repeated id is double metering, counted once", found([ev("a", 6), ev("a", 6)]) == ["QTA-DUP"]),
-        ("the same id for another tenant is not a repeat",
-         found([ev("a", 6), ev("a", 6, tenant="u")], [limit, {**limit, "tenant": "u"}]) == []),
-        ("the same id for another metric is not a repeat, and is summed there",
+        ("the same id for another tenant is a repeat",
+         found([ev("a", 6), ev("a", 6, tenant="u")], [limit, {**limit, "tenant": "u"}]) == ["QTA-DUP"]),
+        ("the same id for another metric is a repeat, and is summed there",
          found([ev("a", 6), {**ev("a", 6), "metric": "n"}, {**ev("b", 5), "metric": "n"}],
-               [limit, {**limit, "metric": "n"}]) == ["QTA-OVER"]),
+               [limit, {**limit, "metric": "n"}]) == ["QTA-DUP", "QTA-OVER"]),
         ("an export with no records is refused", rejects({"limits": [], "usage": []})),
         ("usage with no limit", found([ev("a", tenant="u")]) == ["QTA-NO-LIMIT"]),
         ("a time with no zone", found([ev("a", at="2099-01-01T10:00:00")]) == ["QTA-BAD-TIME"]),

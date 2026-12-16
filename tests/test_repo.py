@@ -36,23 +36,36 @@ LIVE_CHANGE_SKILLS = ("incident-containment", "secrets-exposure-response", "mone
 CLIENT_AMOUNTS = ("An amount or quantity the client must supply is validated on the server as positive, an integer in "
                   "minor units, and under a stated maximum.")
 TENANT_KEYS = "The tenant's limit binds every key it holds, so a new or rotated key never brings fresh quota."
-NO_REPLAY_PROOF = ("A clean run does not rule out a double refund (refund) or a double post (money): without idempotency "
-                   "keys the export cannot tell a replay from two real requests.")
+NO_REPLAY = "without idempotency keys the export cannot tell a replay from two real requests."
+NO_DOUBLE_POST = "A clean run does not rule out a double post: " + NO_REPLAY
+NO_DOUBLE_REFUND = "A clean run does not rule out a double refund: " + NO_REPLAY
+# An excluded address does not match a host name, so each host is resolved and its addresses are checked too.
+RESOLVE_HOSTS = "run the scope check on each address it resolves to as well"
+GATE_RESOLVE = ("An excluded IP or range never matches a host name. When the scope excludes any address, resolve each host "
+                "target first (`dns-check`) and " + RESOLVE_HOSTS + "; stop if either check is refused.")
+# Each part of the gate's rule for changes to a live system, so its content is pinned and not only its heading.
+LIVE_CHANGE_RULE = ("needs, before the step: the owner's approval in writing",
+                    "(a ticket, an email or a signed note, not a chat message)",
+                    "the name of who runs it", "the owner's written confirmation that it causes no outbound side effect",
+                    "Back up first before a history rewrite.")
 # Each phrase states a check, a limit or a safe command form that no other test pins. CLIENT_AMOUNTS and TENANT_KEYS
 # also anchor matrix rows (MNY-10, PAY-10, QTA-10), but those rows name this test, and their anchors are partial.
 SKILL_PHRASES = {
-    "money-handling-review": [CLIENT_AMOUNTS, NO_REPLAY_PROOF],
+    "money-handling-review": [CLIENT_AMOUNTS, NO_DOUBLE_POST],
     "payment-integration-review": [CLIENT_AMOUNTS,
                                    "An export whose orders, payments and events lists are all empty is refused with "
                                    "exit 2: nothing was checked.",
                                    "Get the owner's written confirmation that, on staging, the handler makes no outbound "
                                    "call when a webhook arrives"],
-    "refund-controls-review": [NO_REPLAY_PROOF, "an export with no records at all,"],
+    "refund-controls-review": [NO_DOUBLE_REFUND, "an export with no records at all,"],
     "quota-enforcement-review": [TENANT_KEYS, "an export with no records at all,"],
     "invoice-integrity-review": ["Numbers are compared without surrounding spaces",
                                  "or an invoice number with surrounding spaces or non-ASCII digits"],
-    "external-surface-posture": ["'https://<host>/'", "'<host>:443'"],
-    "engagement-scope-gate": ["exit 0 is necessary, not sufficient", "ties findings together within one redactor run"],
+    "external-surface-posture": ["`curl -sS -o /dev/null -D - 'https://<host>/'`",
+                                 "`openssl s_client -connect '<host>:443' -servername '<host>' </dev/null`",
+                                 "resolve each host first (one `dns-check` lookup) and " + RESOLVE_HOSTS],
+    "engagement-scope-gate": ["exit 0 is necessary, not sufficient", "ties findings together within one redactor run",
+                              GATE_RESOLVE],
     "secrets-exposure-response": ["ties findings together within one redactor run"],
 }
 
@@ -240,7 +253,12 @@ class Skills(unittest.TestCase):
                 self.assertIn(line, never, f"{name} is missing guardrail: {line}")
 
     def test_live_changes_follow_the_gate_rule(self):
-        self.assertEqual(skill_text("engagement-scope-gate").count("**Changes to a live system.**"), 1)
+        gate = skill_text("engagement-scope-gate")
+        self.assertEqual(gate.count("**Changes to a live system.**"), 1)
+        rule = gate.split("**Changes to a live system.**", 1)[1].split("\n", 1)[0]
+        for part in LIVE_CHANGE_RULE:
+            with self.subTest(part=part):
+                self.assertIn(part, rule)
         for name in LIVE_CHANGE_SKILLS:
             self.assertIn("Follow the gate's rule for changes to a live system.", skill_text(name), name)
 
@@ -269,6 +287,13 @@ class Skills(unittest.TestCase):
             self.assertTrue(numbered[0].startswith("1. " + GATE_LOAD), name)
             self.assertIn("the gate's redactor", numbered[2], name)
             self.assertIn("report template in the `engagement-scope-gate` skill", skill_text(name), name)
+
+    def test_money_checkers_refuse_a_repeated_json_key(self):
+        for name in sorted(MONEY_SKILLS):
+            bullet = next(line for line in skill_text(name).splitlines()
+                          if line.startswith("- `${CLAUDE_SKILL_DIR}/scripts/"))
+            exit_two = bullet.split(", and 2 ", 1)[1]
+            self.assertIn("a repeated JSON key", exit_two, name)
 
     def test_money_skills_forbid_transactions_and_provider_calls(self):
         for name in sorted(MONEY_SKILLS):

@@ -90,6 +90,19 @@ class Cli(unittest.TestCase):
                 ledger = {"entries": [entry("e1", txs[0], 100), entry("e2", txs[1], -100)]}
                 self.assertEqual(run(MONEY_CHECK, write(tmp, ledger))[0], 0, txs)
 
+    def test_integer_transaction_ids_past_18_digits_are_numbers(self):
+        # An ID of over 18 digits is read as its digits; it is still a number, not a string, in the type test.
+        ids = (999999999999999999, 10**18)
+        ledger = {"entries": [entry("e1", ids[0], 100), entry("e2", ids[0], -100),
+                              entry("e3", ids[1], 100), entry("e4", ids[1], -100)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(MONEY_CHECK, write(tmp, ledger))
+            self.assertEqual((code, err), (0, ""), out)
+            mixed = {"entries": [entry("e1", 10**18, 100), entry("e2", str(10**18), -100)]}
+            code, _, err = run(MONEY_CHECK, write(tmp, mixed))
+            self.assertEqual(code, 2)
+            self.assertIn("one type", err)
+
     def test_clean_export_exits_0(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, out, err = run(MONEY_CHECK, write(tmp, CLEAN))
@@ -195,8 +208,8 @@ class Cli(unittest.TestCase):
 
     def test_out_of_range_starts_at_10_to_the_18(self):
         long_id = 1234567890123456789012345  # a numeric ID past 18 digits is still an ID, kept in full
-        data = {"entries": [entry("e-1", "T-1", 10**18), entry("e-2", "T-1", -10**18),
-                            entry("e-3", "T-2", 10**18 - 1), entry("e-4", "T-2", 1 - 10**18),
+        data = {"entries": [entry("e-1", 1, 10**18), entry("e-2", 1, -10**18),
+                            entry("e-3", 2, 10**18 - 1), entry("e-4", 2, 1 - 10**18),
                             entry("e-5", long_id, 5), entry("e-6", long_id, -4)]}
         with tempfile.TemporaryDirectory() as tmp:
             code, out, err = run(MONEY_CHECK, write(tmp, data), "--json")

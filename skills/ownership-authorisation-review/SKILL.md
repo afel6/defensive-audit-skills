@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Ownership and authorisation review
 
-**Purpose.** Find places where a user can read, change or delete a resource they do not own, or use a function their role does not allow. It covers assumption A1, read as the ownership and authorisation domain: who owns a resource, and whether the system checks that ownership on every access. If the requester means something else by it, stop and ask before you go on.
+**Purpose.** Find places where a user can read, change or delete a resource they do not own, or use a function their role does not allow. It covers who owns a resource, and whether the system checks that ownership on every access.
 
 **Assets.** The owner's application code, API routes, data-access layer and access policies, and two test accounts the owner provides on the owner's staging system.
 

@@ -20,8 +20,9 @@ Checks:
   PAY-UNPAID-FULFILMENT  HIGH    an order fulfilled with no succeeded payment
   PAY-ORPHAN             MEDIUM  a payment for an order the export does not hold
   PAY-INTEGER            HIGH    an amount that is not an integer (a float, a string, a bool or missing), is below 0,
-                                 or is out of range (10^18 minor units or more); its order's total is not compared,
-                                 and a payment below 0 is never summed, so it cannot hide a second charge
+                                 or is out of range (10^18 minor units or more). Such an order amount means that
+                                 order's total is not compared; such a payment is left out of the sum and the other
+                                 payments are still compared, so it cannot hide a second charge
 Control characters and line separators in export values are escaped (\\x0a, \\u2028), so no value can forge a line.
 
 Usage:
@@ -189,12 +190,11 @@ def check(data):
         pays = captured.get(key, [])
         if order["fulfilled"] and not pays:
             add("PAY-UNPAID-FULFILMENT", order["id"], "order fulfilled with no succeeded payment")
-        # Sum per order, so a split payment that adds up is clean and a second charge is not. A non-integer or
-        # out-of-range amount is already PAY-INTEGER, so that order's total is not compared. A payment below 0 is
-        # left out of the sum, never the whole order, so it cannot offset a second charge.
-        same = [pay for pay in pays if same_currency(pay["currency"], order["currency"])
-                and not (is_int(pay.get("amount")) and pay["amount"] < 0)]
-        if same and is_amount(order.get("amount")) and all(is_int(pay.get("amount")) for pay in same):
+        # Sum per order, so a split payment that adds up is clean and a second charge is not. A payment whose
+        # amount is not an integer, is out of range or is below 0 is already PAY-INTEGER: it is left out of the
+        # sum, never the whole order, so it cannot hide a second charge among the others.
+        same = [pay for pay in pays if same_currency(pay["currency"], order["currency"]) and is_amount(pay.get("amount"))]
+        if same and is_amount(order.get("amount")):
             total = sum(pay["amount"] for pay in same)
             if total != order["amount"]:
                 for pay in same:
@@ -269,6 +269,10 @@ def self_test():
                                    {**clean, "orders": [order("o1"), order("o1")]}))),
         ("a payment below 0 is reported and cannot hide a second charge",
          {("PAY-INTEGER", "p2"), ("PAY-AMOUNT", "p1")} <= hits(payments=[pay("p1", "o1", 200), pay("p2", "o1", -100)])),
+        ("a non-integer or out-of-range payment cannot hide a second charge",
+         all({("PAY-INTEGER", "p3"), ("PAY-AMOUNT", "p1")} <= hits(payments=[pay("p1", "o1"), pay("p2", "o1"),
+                                                                            pay("p3", "o1", odd_amount)])
+             for odd_amount in ("x", 10**18))),
         ("a repeated payment id is rejected", rejected({**clean, "payments": [pay("p1", "o1"), pay("p1", "o1")]})),
         ("an export with no records is rejected", rejected({"orders": [], "payments": [], "events": []})),
         ("control characters in a value are escaped",

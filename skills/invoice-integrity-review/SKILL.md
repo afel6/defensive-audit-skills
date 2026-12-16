@@ -42,13 +42,13 @@ license: Apache-2.0
 2. **Check the export.** Ask the owner for a JSON export of their invoices from their own system, holding only the fields listed below. Leave out customer names, addresses, emails, tax IDs and bank or card details; if a customer must be identified, an internal customer ID is enough. Then run:
    `python "${CLAUDE_SKILL_DIR}/scripts/invoice_check.py" <export.json>`
    Add `--json` for machine-readable output. The export is `{"invoices": [{"number", "series", "type", "currency", "lines": [{"quantity", "unit_price", "total", "currency"}], "subtotal", "tax", "total"}]}`, where `type` is `invoice` or `credit_note`, the line `total`, `subtotal`, `tax` and `total` are integers in minor units, `quantity` and `unit_price` (in minor units) are an integer or a decimal, as a JSON number or a plain decimal string such as `"1.25"`, and a line's `currency` is optional. The script checks:
-   - `INV-DUP-NUMBER` (High): the same number twice in one series, or two different numbers with the same sequence integer, such as `F-1` and `F-0001`. Numbers are compared without surrounding spaces;
+   - `INV-DUP-NUMBER` (High): the same number twice in one series, or two different numbers with the same sequence integer, such as `F-1` and `F-0001`. Numbers are compared without surrounding spaces, and without whitespace or invisible format characters inside them; series are compared without surrounding spaces;
    - `INV-GAP` (Medium): a gap in the trailing integers of numbers that share a series and the text before those digits, for the owner to confirm. A yearly reset such as `2025-0099` then `2026-0001` is two sequences, not a gap;
    - `INV-LINE-MATH` (High): a line total more than half a minor unit away from quantity times unit price. A total rounded to the nearest whole minor unit passes, half-up or half-even;
    - `INV-SUBTOTAL` (High): line totals that do not add up to the subtotal;
    - `INV-TOTAL` (High): a subtotal plus tax that is not the total;
    - `INV-INTEGER` (High): a line total, subtotal, tax or total that is a float, a string, a bool or missing, or out of range (10^18 minor units or more either way); an out-of-range value is left out of every sum and comparison;
-   - `INV-NUMBER` (High): a quantity or unit price that is missing, a bool, not finite, out of range (10^18 or more either way), or a string that is not a plain decimal, where that line's arithmetic is not checked, or an invoice number with surrounding spaces or non-ASCII digits;
+   - `INV-NUMBER` (High): a quantity or unit price that is missing, a bool, not finite, out of range (10^18 or more either way), or a string that is not a plain decimal, where that line's arithmetic is not checked, or an invoice number with surrounding spaces or non-ASCII digits, an invoice number with whitespace or an invisible format character (Unicode category Cf, such as a zero-width space) inside it, or a series with surrounding spaces;
    - `INV-CURRENCY` (Medium): a currency that is not three uppercase letters, or a line currency that differs from the invoice's. It checks the format only, not membership of ISO 4217 (https://www.iso.org/standard/64758.html);
    - `INV-NEGATIVE` (Medium): an invoice, not a credit note, with a negative total or negative tax.
 
@@ -67,4 +67,4 @@ Write findings into the report template in the `engagement-scope-gate` skill, hi
 
 ## Scripts
 
-- `${CLAUDE_SKILL_DIR}/scripts/invoice_check.py`: checks an owner's JSON invoice export. It exits 0 with no findings, 1 with findings, and 2 for a missing, empty, unreadable or malformed export. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.
+- `${CLAUDE_SKILL_DIR}/scripts/invoice_check.py`: checks an owner's JSON invoice export. It exits 0 with no findings, 1 with findings, and 2 for a missing, empty, unreadable or malformed export, or one with a repeated JSON key. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.

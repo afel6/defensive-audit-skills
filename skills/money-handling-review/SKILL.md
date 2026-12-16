@@ -38,7 +38,7 @@ license: Apache-2.0
    - client-supplied amounts are never trusted: the server computes prices and totals from its own data. An amount or quantity the client must supply is validated on the server as positive, an integer in minor units, and under a stated maximum.
    - the ledger is append-only and double-entry: a correction is a new reversing entry, never an edit or a delete;
    - balance updates are atomic: a conditional update, or a transaction with a row lock or serializable isolation, never an unlocked read-then-write, even inside a transaction at the default isolation level;
-   - every money-moving operation has an idempotency key stored under a unique constraint, and an audit record of who did what and when. A clean run does not rule out a double refund (refund) or a double post (money): without idempotency keys the export cannot tell a replay from two real requests.
+   - every money-moving operation has an idempotency key stored under a unique constraint, and an audit record of who did what and when. A clean run does not rule out a double post: without idempotency keys the export cannot tell a replay from two real requests.
    - The caller owns the account the request names. Hand ownership and role questions to `ownership-authorisation-review`.
 2. **Ledger export.** Ask the owner for a JSON export of ledger entries from their own system, shaped `{"entries": [{"id", "transaction_id", "account", "amount", "currency", "idempotency_key"}]}`, with `amount` in integer minor units (1250 is 12.50 in a two-decimal currency) and `idempotency_key` optional. `transaction_id` uses one type throughout the export. Then run:
    `python "${CLAUDE_SKILL_DIR}/scripts/money_check.py" <export.json>`
@@ -73,4 +73,4 @@ Write findings into the report template in the `engagement-scope-gate` skill, hi
 
 ## Scripts
 
-- `${CLAUDE_SKILL_DIR}/scripts/money_check.py`: checks one ledger export (JSON) for double-entry balance, integer amounts, currency codes and duplicate entry IDs and idempotency keys. It exits 0 with no findings, 1 with findings, and 2 on a missing path, a folder, an empty file, bytes that are not UTF-8, or JSON that is invalid or not the expected shape. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.
+- `${CLAUDE_SKILL_DIR}/scripts/money_check.py`: checks one ledger export (JSON) for double-entry balance, integer amounts, currency codes and duplicate entry IDs and idempotency keys. It exits 0 with no findings, 1 with findings, and 2 on a missing path, a folder, an empty file, bytes that are not UTF-8, a repeated JSON key, an export that mixes `transaction_id` types, or JSON that is invalid or not the expected shape. `--json` prints JSON and `--self-test` runs its built-in cases. Standard library only, no network.

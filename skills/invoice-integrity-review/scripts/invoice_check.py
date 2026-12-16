@@ -17,11 +17,12 @@ string such as "1.25"; anything else is INV-NUMBER. A value of 10^18 or more eit
 finding (a JSON integer of over 18 digits is never read as an int). Arithmetic that needs a bad value is skipped.
 INV-LINE-MATH fires when the line total is more than half a minor unit from quantity times unit price, so a total
 rounded to the nearest whole minor unit passes (half-up or half-even). A missing series counts as "".
-Duplicates are keyed on (series, number), with the number compared without surrounding spaces; a number with
-surrounding spaces or non-ASCII digits is INV-NUMBER. An invoice (not a credit note) with a negative total or negative
-tax is INV-NEGATIVE. A sequence is the numbers that share a series and the text before their
-trailing integer, so 2025-0099 then 2026-0001 is a yearly reset, not a gap. Two different numbers with the same
-sequence integer (F-1 and F-0001) are INV-DUP-NUMBER.
+Duplicates are keyed on (series, number), with the series compared without surrounding spaces and the number without
+any whitespace or invisible format character (Unicode category Cf, such as a zero-width space); a series with
+surrounding spaces, and a number with whitespace, format characters or non-ASCII digits, is INV-NUMBER. An invoice
+(not a credit note) with a negative total or negative tax is INV-NEGATIVE. A sequence is the numbers that share a
+series and the text before their trailing integer, so 2025-0099 then 2026-0001 is a yearly reset, not a gap. Two
+different numbers with the same sequence integer (F-1 and F-0001) are INV-DUP-NUMBER.
 
 Checks: INV-DUP-NUMBER (HIGH), INV-GAP (MEDIUM, for the owner to confirm), INV-LINE-MATH (HIGH),
 INV-SUBTOTAL (HIGH), INV-TOTAL (HIGH), INV-INTEGER (HIGH), INV-NUMBER (HIGH), INV-CURRENCY (MEDIUM),
@@ -40,6 +41,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 from fractions import Fraction
 
 SEVERITY = {
@@ -95,6 +97,11 @@ def printable(text):
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
 
 
+def visible(text):
+    """The text without whitespace or invisible format characters (Unicode category Cf, such as a zero-width space)."""
+    return "".join(c for c in text if not (c.isspace() or unicodedata.category(c) == "Cf"))
+
+
 def invoices_of(export):
     """Return the invoice list, or raise ValueError naming the first part that is not the expected shape."""
     if not isinstance(export, dict) or not isinstance(export.get("invoices"), list):
@@ -142,10 +149,15 @@ def check(export):
         return parsed
 
     for inv in invoices_of(export):
-        record, series = str(inv["number"]), inv.get("series", "")
-        counts[(series, record.strip())] = counts.get((series, record.strip()), 0) + 1
+        record, written = str(inv["number"]), inv.get("series", "")
+        series, key = written.strip(), visible(record)
+        counts[(series, key)] = counts.get((series, key), 0) + 1
+        if written != series:
+            add("INV-NUMBER", record, f"series {written!r} has surrounding spaces")
         if record != record.strip():
             add("INV-NUMBER", record, "number has surrounding spaces")
+        if visible(record.strip()) != record.strip():
+            add("INV-NUMBER", record, "number holds spaces or invisible format characters")
         if any(ch.isdigit() and not ch.isascii() for ch in record):
             add("INV-NUMBER", record, "number holds non-ASCII digits")
         trailing = TRAILING.search(record)
@@ -277,6 +289,10 @@ def self_test():
         ("a negative credit note is fine", ids(variant(type="credit_note", **negative)) == set()),
         ("negative tax on an invoice is a finding", "INV-NEGATIVE" in ids(variant(tax=-100, total=400))),
         ("a number with surrounding spaces is a duplicate", "INV-DUP-NUMBER" in ids(good, variant("T-0001 "))),
+        ("a series with surrounding spaces is reported and a duplicate",
+         ids(good, variant(series="T ")) == {"INV-NUMBER", "INV-DUP-NUMBER"}),
+        ("a space or zero-width character inside a number is reported and a duplicate",
+         all(ids(good, variant(odd)) == {"INV-NUMBER", "INV-DUP-NUMBER"} for odd in ("T -0001", "T-0001\u200b"))),
         ("an empty export is refused", rejects({"invoices": []})),
         ("an unknown type is refused", rejects({"invoices": [variant(type="quote")]})),
     ]

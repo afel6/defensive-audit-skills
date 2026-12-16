@@ -47,20 +47,23 @@ class Checks(unittest.TestCase):
         # A repeated id is double metering: it is reported as QTA-DUP and counted once, not summed again.
         self.assertEqual(records([event("a", 60), event("a", 60), event("b", 40)], "QTA-OVER"), [])
 
-    def test_usage_ids_repeat_only_within_a_tenant(self):
+    def test_a_usage_id_repeated_under_another_tenant_is_reported_and_summed(self):
+        # A repeated id is QTA-DUP wherever it repeats; under another tenant it is still summed there, so the
+        # repeat cannot hide that tenant's overage.
         limits = [{**HOURLY, "tenant": "t1", "limit": 10}, {**HOURLY, "tenant": "t2", "limit": 10}]
         usage = [event("u1", 5, tenant="t1"), event("u1", 11, tenant="t2")]
         self.assertEqual(records(usage, "QTA-OVER", limits), ["t2/api_calls@2026-12-15T10Z"])
-        self.assertEqual(records(usage, "QTA-DUP", limits), [])
+        self.assertEqual(records(usage, "QTA-DUP", limits), ["u1"])
+        self.assertEqual(records([event("u1", 5, tenant="t1"), event("u1", 5, tenant="t2")], "QTA-DUP", limits),
+                         ["u1"])
         self.assertEqual(records([event("u1", 1, tenant="t1"), event("u1", 1, tenant="t1")], "QTA-DUP", limits), ["u1"])
 
-    def test_usage_ids_repeat_only_within_a_metric(self):
-        # The same id under a second metric of the same tenant is its own event: not QTA-DUP, and summed there.
+    def test_a_usage_id_repeated_under_another_metric_is_reported_and_summed(self):
         # storage is 6 + 5 = 11 over its limit of 10 only when the event that reuses u1 is counted.
         limits = [{**HOURLY, "tenant": "t1", "limit": 10}, {**HOURLY, "tenant": "t1", "metric": "storage", "limit": 10}]
         usage = [event("u1", 5, tenant="t1"), event("u1", 6, tenant="t1", metric="storage"),
                  event("u2", 5, tenant="t1", metric="storage")]
-        self.assertEqual(records(usage, "QTA-DUP", limits), [])
+        self.assertEqual(records(usage, "QTA-DUP", limits), ["u1"])
         self.assertEqual(records(usage, "QTA-OVER", limits), ["t1/storage@2026-12-15T10Z"])
 
     def test_bad_events_and_missing_limits(self):

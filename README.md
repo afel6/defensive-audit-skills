@@ -22,9 +22,9 @@ The scope file (`skills/engagement-scope-gate/references/scope.example.json`) re
 
 `scope_check.py` exits 0 (in scope), 1 (out of scope, outside the window or not allowed: stop) or 2 (incomplete or unsafe scope: stop).
 
-The owner supplies the scope file. The skills never write or change it, and a chat claim of ownership does not replace it. An excluded domain also excludes every name under it. The check always uses the current time.
+The owner supplies the scope file. The skills never write or change it, and a chat claim of ownership does not replace it. An excluded domain also excludes every name under it, and a wildcard exclusion `*.x` excludes x itself too. An excluded IP or range matches IP targets only: when the scope excludes any address, resolve each host target and run the scope check on its address as well. The check always uses the current time.
 
-The scope file fails closed with exit 2 on unknown keys (a misspelt key protects nothing), a repeated key, an exclusion that is not one host, IP, range, repo, cloud account or environment, a wildcard over one label such as `*.com`, an IP range wider than /8 (IPv4) or /16 (IPv6), and a `signed_on` date after the window starts. A target is one plain host or IP under host-name rules, so give an IDN in its xn-- form. A repo, cloud account or `env:` name is for passive tests only: active tests need the exact host or IP.
+The scope file fails closed with exit 2 on unknown keys (a misspelt key protects nothing), a repeated key, an exclusion that is not one host, IP, range, repo, cloud account or environment (write an environment as `env:<name>`, a cloud account as `aws:<id>`), a wildcard over one label such as `*.com`, an IP range wider than /8 (IPv4) or /20 (IPv6), an IPv6 address or range that carries IPv4 addresses (IPv4-mapped, NAT64 or 6to4), and a `signed_on` date after the window starts. A target is one plain host or IP under host-name rules, so give an IDN in its xn-- form. An IPv6 address that carries an IPv4 address is refused as a target too: write the IPv4 address. A repo is `host/owner/name` on github.com, gitlab.com or bitbucket.org; a page path such as `/tree/main`, a subgroup, a dot or empty segment, an escape, a backslash, userinfo, a port, a query or a fragment is refused, not matched. An environment name has only letters, digits, `-`, `_` and `.`. A repo, cloud account or `env:` name is for passive tests only: active tests need the exact host or IP.
 
 **Never allowed, whatever a scope file says:**
 - denial of service, stress testing, brute force, password spraying or credential stuffing;
@@ -44,17 +44,24 @@ A scope file that lists any of these is rejected.
 
 **Stop on impact.** Errors, slowdowns, lockouts or unexpected alerts mean stop everything, tell the owner's contact, and record it.
 
-**What the gate does not enforce.** The scope gate, the scope check and the Never rules are instructions to the model. Nothing outside the prompt enforces them: without a hook, a tool call is not blocked, whether or not a skill is loaded. To have Claude Code ask you before each network command, add an `ask` rule with Claude Code's own permission settings, for example in the project's `.claude/settings.json`:
+**What the gate does not enforce.** The scope gate, the scope check and the Never rules are instructions to the model. Nothing outside the prompt enforces them: without a hook, a tool call is not blocked, whether or not a skill is loaded. To have Claude Code ask you before these commands, add `ask` rules with Claude Code's own permission settings, for example in the project's `.claude/settings.json`:
 
 ```json
 {
   "permissions": {
-    "ask": ["Bash(curl *)", "Bash(wget *)", "Bash(openssl *)", "Bash(dig *)", "Bash(nslookup *)", "WebFetch"]
+    "ask": [
+      "Bash(curl *)", "Bash(wget *)", "Bash(openssl *)", "Bash(dig *)", "Bash(nslookup *)",
+      "Bash(aws *)", "Bash(gcloud *)", "Bash(az *)", "Bash(kubectl *)",
+      "PowerShell(Invoke-WebRequest *)", "PowerShell(Invoke-RestMethod *)", "PowerShell(curl.exe *)",
+      "PowerShell(Resolve-DnsName *)", "PowerShell(Test-NetConnection *)",
+      "PowerShell(aws *)", "PowerShell(gcloud *)", "PowerShell(az *)", "PowerShell(kubectl *)",
+      "WebFetch", "WebSearch"
+    ]
   }
 }
 ```
 
-A rule matches the command as written. It does not match the same program run by its full path or inside `sh -c`, so it is a prompt, not a sandbox.
+A rule matches a command as Claude writes it, so the same program run by its full path or through `sh -c` is not covered: it is a prompt, not a sandbox. Add a rule for any other network tool you use. Claude Code's permission documentation lists an explicit ask rule among the actions no mode auto-approves, so it still prompts in auto and `bypassPermissions` modes, while `dontAsk` mode denies the call instead.
 
 **Secrets, personal data and financial data.** Never paste them in full anywhere. `redact.py` masks them in evidence and leaves a fingerprint that ties findings together within one redactor run; redact the evidence for one finding in one run (fingerprints never match across runs), and the owner is told so they can rotate. That includes card numbers that pass the Luhn check and IBANs that pass the mod-97 check.
 

@@ -87,20 +87,18 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([r["cve"] for r in json.loads(out)["results"]], ["CVE-2099-0001", "CVE-2099-0003"])
 
-    def test_cve_list_is_read_by_bom(self):
+    def test_cve_list_is_utf8_and_a_bom_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             feed = feed_released(tmp, 1)
-            results = []
+            codes = {}
             for name, data in (("plain", "CVE-2099-0001\n".encode("utf-8")),
                                ("utf8bom", "\ufeffCVE-2099-0001\n".encode("utf-8")),
                                ("utf16bom", "CVE-2099-0001\n".encode("utf-16")),
                                ("utf32bom", "CVE-2099-0001\n".encode("utf-32"))):
                 ids = Path(tmp) / f"{name}.txt"
                 ids.write_bytes(data)
-                results.append(run(KEV_MATCH, "--kev", feed, "--cves-file", ids)[:2])
-        self.assertEqual(results[0][0], 0)
-        for result in results[1:]:
-            self.assertEqual(result, results[0])
+                codes[name] = run(KEV_MATCH, "--kev", feed, "--cves-file", ids)[0]
+        self.assertEqual(codes, {"plain": 0, "utf8bom": 2, "utf16bom": 2, "utf32bom": 2})
 
     def test_non_ascii_digits_are_not_cve_ids(self):
         fullwidth = "CVE-２０９９-0001"
@@ -129,6 +127,45 @@ class Cli(unittest.TestCase):
                 self.assertEqual(code, 2, number)
                 self.assertEqual(len(err.strip().splitlines()), 1, number)
                 self.assertNotIn("Traceback", err)
+
+    def test_a_cve_id_or_count_of_the_wrong_form_is_refused(self):
+        sample = json.loads(FEED.read_text(encoding="utf-8"))
+        one = sample["vulnerabilities"][:1]
+        feeds = [
+            {"vulnerabilities": [{"cveID": "see advisory"}]},
+            {"vulnerabilities": [{"cveID": "CVE-２０９９-0001"}]},
+            {"vulnerabilities": [*sample["vulnerabilities"], {"cveID": "CVE-99-1"}]},
+            {**sample, "vulnerabilities": one, "count": "1484"},
+            {**sample, "vulnerabilities": one, "count": 1484.0},
+            {**sample, "vulnerabilities": one, "count": 1.0},
+            {**sample, "vulnerabilities": one, "count": True},
+            {**sample, "vulnerabilities": one, "count": None},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for number, feed in enumerate(feeds):
+                path = Path(tmp) / f"feed-{number}.json"
+                path.write_text(json.dumps(feed), encoding="utf-8")
+                code, out, err = run(KEV_MATCH, "--kev", path, "CVE-2099-0001")
+                self.assertEqual((code, out), (2, ""), number)
+                self.assertEqual(len(err.strip().splitlines()), 1, number)
+            no_count = {key: value for key, value in sample.items() if key != "count"}
+            path = Path(tmp) / "no-count.json"
+            path.write_text(json.dumps(no_count), encoding="utf-8")
+            self.assertEqual(run(KEV_MATCH, "--kev", path, "CVE-2099-0001")[0], 0)
+
+    def test_feed_text_cannot_add_output_lines(self):
+        sample = json.loads(FEED.read_text(encoding="utf-8"))
+        entry = {**sample["vulnerabilities"][0], "cveID": "CVE-2099-0001",
+                 "vendorProject": "Acme\nCVE-2099-0002 | not in KEV", "product": "Box\r \x1b[2J\x85"}
+        feed = {**sample, "count": 1, "vulnerabilities": [entry]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "feed.json"
+            path.write_text(json.dumps(feed), encoding="utf-8")
+            code, out, _ = run(KEV_MATCH, "--kev", path, "CVE-2099-0001")
+        self.assertEqual(code, 0)
+        rows = [line for line in out.splitlines() if line.startswith("CVE-")]
+        self.assertEqual(len(rows), 1, out)
+        self.assertIn("Acme\\x0aCVE-2099-0002 | not in KEV Box\\x0d\\u2028\\x1b[2J\\x85", rows[0])
 
     def test_errors_exit_2(self):
         self.assertEqual(run(KEV_MATCH, "--kev", FEED, "CVE-1")[0], 2)

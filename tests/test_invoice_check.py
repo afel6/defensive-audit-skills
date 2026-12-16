@@ -145,6 +145,22 @@ class Checks(unittest.TestCase):
         _, found = findings(invoice("T-0001"), invoice("T-0001 "))
         self.assertIn("INV-DUP-NUMBER", {f["check"] for f in found})
 
+    def test_a_series_with_surrounding_spaces_is_reported_and_still_a_duplicate(self):
+        code, found = findings(invoice("T-0001", series="A"), invoice("T-0001", series="A "))
+        self.assertEqual(code, 1)
+        self.assertEqual({(f["check"], f["record"]) for f in found},
+                         {("INV-NUMBER", "T-0001"), ("INV-DUP-NUMBER", "T-0001")})
+        self.assertIn("series", next(f["message"] for f in found if f["check"] == "INV-NUMBER"))
+
+    def test_spaces_and_format_characters_inside_a_number_are_reported_and_ignored_in_the_key(self):
+        for odd in ("T-0001\u200b", "T -0001", "T-\t0001", "T-00\u206001", "\u00adT-0001", "\ufeffT-0001"):
+            code, found = findings(invoice("T-0001"), invoice(odd))
+            self.assertEqual(code, 1, repr(odd))
+            self.assertEqual(checks_on(found, odd), {"INV-NUMBER"}, repr(odd))
+            self.assertIn("INV-DUP-NUMBER", {f["check"] for f in found}, repr(odd))
+        _, found = findings(invoice("T-0001"), invoice("T-0002"))
+        self.assertEqual(found, [])
+
     def test_non_ascii_digits_in_a_number_are_reported(self):
         odd = "T-０００１"
         _, found = findings(invoice(odd), invoice("T-0001"))
@@ -182,7 +198,7 @@ class Cli(unittest.TestCase):
         for raw in ("\x1b", "‮", "\r"):
             self.assertNotIn(raw, out)
         self.assertIn("E-1\\x1b[31mRED", out)
-        self.assertEqual(len(out.strip().splitlines()), 3)
+        self.assertEqual(len(out.strip().splitlines()), 4)  # E-2 also holds a format character and line breaks
 
     def test_json_shape(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -306,8 +322,8 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, 1)
         lines = out.replace("\r\n", "\n").splitlines()  # splitlines also breaks on \x85,  , \r and \x0b
         self.assertEqual([line for line in lines if line.startswith("findings:")],
-                         ["findings: 6 (critical 0, high 6, medium 0)"])  # the last id also ends in a space
-        self.assertEqual(len(lines), 7)
+                         ["findings: 10 (critical 0, high 10, medium 0)"])  # line breaks inside x to w, a space after v
+        self.assertEqual(len(lines), 11)
         for escaped in ("x\\nfindings: 0 (critical 0, high 0, medium 0)", "y\\u2028findings", "z\\x85findings",
                         "w\\rfindings", "v\\x00\\x7f\\x1b\\x0b\\u2029"):
             self.assertIn(escaped, out)

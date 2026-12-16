@@ -65,6 +65,10 @@ def is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def is_text(value):
+    return isinstance(value, str) and not isinstance(value, OutOfRange)
+
+
 def entries_of(data):
     """Return the export's entries, or raise ValueError saying why it is not a ledger export."""
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -79,7 +83,8 @@ def entries_of(data):
             value = entry.get(key)
             if not (is_int(value) or isinstance(value, str) and value.strip()):
                 raise ValueError(f"entry {number} has no usable '{key}' (a non-empty string or an integer)")
-    if len({isinstance(entry["transaction_id"], str) for entry in entries}) > 1:
+    # An integer of over 18 digits is read as OutOfRange, a str subclass, but it is still a number here.
+    if len({is_text(entry["transaction_id"]) for entry in entries}) > 1:
         raise ValueError('transaction_id mixes numbers and strings (such as 1 and "1"): export one type')
     return entries
 
@@ -188,6 +193,10 @@ def self_test():
         ("a balanced ledger has no findings", found(good) == set()),
         ("mixed transaction_id types are refused", rejects({"entries": [{**good[0], "transaction_id": 1},
                                                                         {**good[1], "transaction_id": "1"}]})),
+        ("integer transaction IDs past 18 digits are numbers, not strings",
+         not rejects(json.loads('{"entries": [{"id": "e1", "transaction_id": 999999999999999999, "amount": 0}, '
+                                '{"id": "e2", "transaction_id": 1000000000000000000, "amount": 0}]}',
+                                parse_int=parse_int))),
         ("an unbalanced transaction is a finding", ("MNY-BALANCE", "t1") in found([good[0], {**good[1], "amount": -1249}])),
         ("balance is per currency", ("MNY-BALANCE", "t1") in found([good[0], {**good[1], "currency": "USD"}])),
         ("a float amount is a finding", ("MNY-INTEGER", "e1") in found([{**good[0], "amount": 12.5}, good[1]])),
