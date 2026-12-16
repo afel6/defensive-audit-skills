@@ -102,7 +102,7 @@ claude plugin marketplace add afel6/defensive-audit-skills
 claude plugin install defensive-audit-skills@defensive-audit-skills
 ```
 
-To pin a release, add it as `afel6/defensive-audit-skills#v0.2.1`. The skills load as `defensive-audit-skills:<skill>`.
+To pin a release, add it as `afel6/defensive-audit-skills#v0.2.2`. The skills load as `defensive-audit-skills:<skill>`.
 
 With section-team, give them to the security section:
 
