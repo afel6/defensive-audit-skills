@@ -10,6 +10,7 @@ Fixes from the 0.2.2 gap plan. The version number stays 0.2.1 until the items st
 - **Refund check.** An idempotency key of only invisible format characters counts as no key for `REF-REPLAY`. The refund-controls-review description now starts with issuing or testing a refund, test mode included.
 - **Known limits, corrected.** Run again on its own output, the redactor can mask more, and the text a second run masks is text the first run showed. The 0.2.1 notes called this over-masking that hides no secret; that was not shown. The repo's test corpus finds no planted secret in it, which does not prove that none can be there: read the redacted result.
 - **Known forms the redactor shows.** A Bearer value of 6 to 15 characters with no label before it. The list is not complete.
+- **Checker results that are not a pass, unchanged from 0.2.1.** SBC-10 fails on the 8 scripts because of the layout: tests live in `tests/`, and each script is named by its test file. SBC-10 and SBC-07 are N/A on the 10 skills with no script. SBC-12 is not run on all 17, because there is no `install.py`. SBC-02 is N/A only on local runs that left bytecode caches; on a clean clone it passes. See SPEC_LOCK section 7.
 
 ## 0.2.1 (2026-12-15)
 
