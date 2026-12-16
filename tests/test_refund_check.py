@@ -61,8 +61,9 @@ class Checks(unittest.TestCase):
 
     def test_duplicates_and_approval(self):
         big = dict(PAID, captured=10**9)
+        at_limit = dict(PAID, id="pay-at", captured=10**9)  # its own payment: the approval total is per payment
         big_yen = {"id": "pay-jpy", "status": "succeeded", "captured": 10**9, "currency": "JPY"}
-        found = pairs(export([big, big_yen], [
+        found = pairs(export([big, at_limit, big_yen], [
             refund("r-1", 100, idempotency_key="k-1"),
             refund("r-1", 100, idempotency_key="k-2"),
             refund("r-3", 100, idempotency_key="k-1"),
@@ -71,7 +72,7 @@ class Checks(unittest.TestCase):
             refund("r-6", 100),
             refund("r-over", 5001),
             refund("r-blank", 5001, approved_by="  "),
-            refund("r-at", 5000),
+            refund("r-at", 5000, "pay-at"),
             refund("r-approved", 9000, approved_by="ops-lead"),
             refund("r-yen", 9000, "pay-jpy", "JPY"),
         ], approval_threshold={"EUR": 5000}))
@@ -88,6 +89,68 @@ class Checks(unittest.TestCase):
         self.assertIn(("REF-APPROVAL", "r-yen"), yen_limit)
         no_threshold = pairs(export([big], [refund("r-over", 5001)]))
         self.assertNotIn(("REF-APPROVAL", "r-over"), no_threshold)
+
+
+    def test_currency_and_status_case_do_not_hide_an_over_refund(self):
+        found = pairs(export([PAID], [refund("r1", 9000, currency="EUR"), refund("r2", 9000, currency="eur")]))
+        self.assertIn(("REF-OVER", "pay-é1"), found)
+        self.assertIn(("REF-CURRENCY", "r2"), found)
+        found = pairs(export([PAID], [refund("r1", 6000, currency="eur")], approval_threshold={"EUR": 5000}))
+        self.assertIn(("REF-APPROVAL", "r1"), found)
+        found = pairs(export([PAID], [refund("r1", 9000), refund("r2", 9000, currency=" EUR ")]))
+        self.assertIn(("REF-OVER", "pay-é1"), found)
+        self.assertIn(("REF-CURRENCY", "r2"), found)
+        for status in ("Succeeded", " succeeded ", "succeeded ", "SUCCEEDED"):
+            found = pairs(export([dict(PAID, status=status)], [refund("r1", 100)]))
+            self.assertIn(("REF-STATUS", "r1"), found, status)
+        with self.assertRaises(ValueError):
+            rc.check(export([PAID], [refund("r1", 100)], approval_threshold={"EUR": 5000, "eur": 6000}))
+        found = pairs(export([PAID], [refund("r1", 9000), refund("r2", 9000, currency="USD")]))
+        self.assertIn(("REF-CURRENCY", "r2"), found)
+        self.assertNotIn(("REF-OVER", "pay-é1"), found)
+
+    def test_split_refunds_need_approval(self):
+        found = pairs(export([PAID], [refund("r1", 4999), refund("r2", 4999)], approval_threshold={"EUR": 5000}))
+        self.assertEqual({rid for check, rid in found if check == "REF-APPROVAL"}, {"r2"})
+        found = pairs(export([PAID], [refund("r1", 4999), refund("r2", 4999, approved_by="ops-lead")],
+                             approval_threshold={"EUR": 5000}))
+        self.assertNotIn("REF-APPROVAL", {check for check, _ in found})
+
+    def test_equal_keyless_refunds_are_flagged(self):
+        replay = export([PAID], [refund("r1", 2500, approved_by="ops-lead"), refund("r2", 2500, approved_by="ops-lead")])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(SCRIPT, write(tmp, "replay.json", json.dumps(replay)), "--json")
+        self.assertEqual(code, 1)
+        self.assertIn(("REF-REPLAY", "r2"), {(f["check"], f["record"]) for f in json.loads(out)["findings"]})
+        keyed = pairs(export([PAID], [refund("r1", 2500, idempotency_key="k1"), refund("r2", 2500, idempotency_key="k2")]))
+        self.assertNotIn(("REF-REPLAY", "r2"), keyed)
+        for first, second in (({"idempotency_key": "k1"}, {}), ({}, {"idempotency_key": "k1"})):
+            one_keyless = pairs(export([PAID], [refund("r1", 2500, **first), refund("r2", 2500, **second)]))
+            self.assertIn(("REF-REPLAY", "r2"), one_keyless, (first, second))
+        same_key = pairs(export([PAID], [refund("r1", 2500, idempotency_key="k1"),
+                                         refund("r2", 2500, idempotency_key="k1")]))
+        self.assertIn(("REF-DUP", "r2"), same_key)
+        self.assertNotIn(("REF-REPLAY", "r2"), same_key)
+
+    def test_a_key_of_only_spaces_is_no_key_for_replay(self):
+        for first, second in ((" ", "  "), ("", "\t"), (" ", " "), ("k1", " ")):
+            found = pairs(export([PAID], [refund("r1", 2500, idempotency_key=first),
+                                          refund("r2", 2500, idempotency_key=second)]))
+            self.assertIn(("REF-REPLAY", "r2"), found, (first, second))
+            self.assertEqual(("REF-DUP", "r2") in found, first == second != "", (first, second))
+
+    def test_a_repeated_key_of_only_spaces_is_a_duplicate(self):
+        for key, amounts in ((" ", (100, 200)), ("　", (83, 47)), (" ", (2500, 2500))):
+            found = pairs(export([PAID], [refund("r1", amounts[0], idempotency_key=key),
+                                          refund("r2", amounts[1], idempotency_key=key)]))
+            self.assertIn(("REF-DUP", "r2"), found, (key, amounts))
+
+    def test_a_keyed_refund_equal_to_an_earlier_keyless_one_is_flagged(self):
+        found = rc.check(export([PAID], [refund("r1", 2500, idempotency_key="k1"), refund("r2", 2500),
+                                         refund("r3", 2500, idempotency_key="k3")]))
+        replays = {f["record"]: f["message"] for f in found if f["check"] == "REF-REPLAY"}
+        self.assertEqual(set(replays), {"r2", "r3"})
+        self.assertIn("of r2 ", replays["r3"])
 
 
 class Amounts(unittest.TestCase):
@@ -158,6 +221,11 @@ OVER = json.dumps(export([dict(PAID, id="pay-1")], [refund("r-1", 6000, "pay-1")
 
 
 class Cli(unittest.TestCase):
+    def test_partly_empty_exports_still_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(SCRIPT, write(tmp, "no-refunds.json", json.dumps(export([PAID], []))))
+        self.assertEqual(code, 0, err)
+
     def test_clean_export_exits_0(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, content in (("lf.json", CLEAN), ("crlf.json", CLEAN.replace("\n", "\r\n")),
@@ -282,7 +350,8 @@ class Hardening(unittest.TestCase):
 
     def test_export_values_cannot_forge_output_lines(self):
         forged = "x\nfindings: 0 (critical 0, high 0, medium 0)"
-        data = export([dict(PAID, id="p1")], [refund(forged, 5, "p-404"), refund("y z\x85w\r", 5, "p-404")],
+        # Two amounts (5 and 6), so the second refund is not also a REF-REPLAY of the first.
+        data = export([dict(PAID, id="p1")], [refund(forged, 5, "p-404"), refund("y z\x85w\r", 6, "p-404")],
                       approval_threshold={"EU\nR": 10**18})
         with tempfile.TemporaryDirectory() as tmp:
             code, out, _ = run(SCRIPT, write(tmp, "forged.json", json.dumps(data)))

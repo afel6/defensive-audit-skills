@@ -12,6 +12,7 @@ jobs:
   tests:
     name: tests (${{ matrix.os }}, python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -22,6 +23,8 @@ jobs:
           - { os: ubuntu-latest, python: "3.10" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -31,37 +34,54 @@ jobs:
   skill-build-standard:
     name: skill-build-standard (how-to-build-a-skill checker)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           repository: afel6/afel6-ai-engineering-skills
           ref: 00bc453b1f442f8fd5d6a0474faf97f550c8a7bf
           path: sbc-checker
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      # SBC-10 (tests under scripts/tests) and SBC-12 (a root install.py) assume the skills repo's layout; this plugin
-      # keeps tests in tests/ and installs as a plugin. docs/SPEC_LOCK.md section 7 records both as layout N/A.
+      # --strict fails on a warning and on a check that did not fully run. Checks left out, none counted as a pass
+      # (docs/SPEC_LOCK.md section 7):
+      # - SBC-10 FAILs on the 8 scripts for a layout reason: their tests live in tests/, not scripts/tests. Equivalent
+      #   evidence: each script is named by its test file in tests/. On the skills with no script it is N/A (no script).
+      # - SBC-12 is not run: there is no install.py, because the plugin installs through `claude plugin`. Equivalent
+      #   evidence: the plugin-validate job and an install proof of the release.
+      # - SBC-07 is N/A on a skill with no script: there is nothing to probe.
       - name: Run the checker on every skill
         run: |
           mv sbc-checker "$RUNNER_TEMP/sbc-checker"
           failed=0
           for d in skills/*/; do
+            if [ -d "${d}scripts" ]; then
+              only=SBC-01,SBC-02,SBC-03,SBC-04,SBC-05,SBC-06,SBC-07,SBC-08,SBC-09,SBC-11,SBC-13
+            else
+              only=SBC-01,SBC-02,SBC-03,SBC-04,SBC-05,SBC-06,SBC-08,SBC-09,SBC-11,SBC-13
+            fi
             python -I "$RUNNER_TEMP/sbc-checker/scripts/skill-build-check.py" "$d" --repo . \
-              --only SBC-01,SBC-02,SBC-03,SBC-04,SBC-05,SBC-06,SBC-07,SBC-08,SBC-09,SBC-11,SBC-13 || failed=1
+              --only "$only" --strict || failed=1
           done
           exit $failed
 
   plugin-validate:
     name: plugin-validate (claude ${{ matrix.claude }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         claude: ["2.1.345"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"

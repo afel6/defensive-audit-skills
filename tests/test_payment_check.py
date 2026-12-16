@@ -99,6 +99,41 @@ class Checks(unittest.TestCase):
         # Only a captured (succeeded) payment is compared: a failed one in another currency is not a finding.
         self.assertNotIn(("PAY-CURRENCY", "p-7"), hits)
 
+    def test_negative_amounts_are_reported_and_never_summed(self):
+        code, hits = found(export(orders=[order("o-1", 1000, fulfilled=True)],
+                                  payments=[payment("p-1", "o-1", 2000), payment("p-2", "o-1", -1000)]))
+        self.assertEqual(code, 1)
+        self.assertIn(("PAY-INTEGER", "p-2"), hits)
+        self.assertIn(("PAY-AMOUNT", "p-1"), hits)
+        messages = [f["message"] for f in pc.check(export(orders=[order("o-1", 1000, fulfilled=True)],
+                                                         payments=[payment("p-1", "o-1", 2000),
+                                                                   payment("p-2", "o-1", -1000)]))
+                    if f["record"] == "p-2"]
+        self.assertTrue(any("below 0" in m for m in messages), messages)
+        _, hits = found(export(orders=[order("o-2", -500)]))
+        self.assertIn(("PAY-INTEGER", "o-2"), hits)
+        _, hits = found(export(orders=[order("o-3", 0)]))  # a free order with no payment stays as it is
+        self.assertEqual(hits, set())
+
+    def test_non_integer_and_out_of_range_payments_cannot_hide_a_second_charge(self):
+        for odd in ("x", 10.5, True, 10**18):
+            code, hits = found(export(orders=[order("o-1", 1000, fulfilled=True)],
+                                      payments=[payment("p-1", "o-1"), payment("p-2", "o-1"),
+                                                payment("p-3", "o-1", odd)]))
+            self.assertEqual(code, 1, odd)
+            self.assertEqual(hits, {("PAY-INTEGER", "p-3"), ("PAY-AMOUNT", "p-1"), ("PAY-AMOUNT", "p-2")}, odd)
+        # The rest still adds up: the odd row is reported once and no mismatch is invented.
+        _, hits = found(export(orders=[order("o-1", 1000, fulfilled=True)],
+                               payments=[payment("p-1", "o-1"), payment("p-2", "o-1", "x")]))
+        self.assertEqual(hits, {("PAY-INTEGER", "p-2")})
+
+    def test_repeated_payment_ids_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(SCRIPT, write(tmp, "dup.json", export(
+                [order("o-1"), order("o-2")], [payment("p-1", "o-1"), payment("p-1", "o-2")])))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("duplicates an earlier payment", err)
+
     def test_fulfilled_without_success(self):
         code, hits = found(export(
             orders=[order("注文-1", fulfilled=True), order("o-2", fulfilled=True), order("o-3"),
@@ -201,7 +236,9 @@ class Limits(unittest.TestCase):
             payments=[payment("p-1", "o-1", edge), payment("p-2", "o-2", over), payment("p-3", "o-3", -over),
                       payment("p-4", "o-4", -edge)]))
         self.assertEqual(code, 1)
-        self.assertEqual(hits, {("PAY-INTEGER", "o-2"), ("PAY-INTEGER", "p-2"), ("PAY-INTEGER", "p-3")})
+        # -edge is in range but below 0, so o-4 and p-4 are reported too.
+        self.assertEqual(hits, {("PAY-INTEGER", "o-2"), ("PAY-INTEGER", "p-2"), ("PAY-INTEGER", "p-3"),
+                                ("PAY-INTEGER", "o-4"), ("PAY-INTEGER", "p-4")})
         # An in-memory int is held to the same bound, and is never turned into text.
         hits = {(f["check"], f["record"]) for f in pc.check(export([order("o-1", 10**5000)], [payment("p-1", "o-1")]))}
         self.assertEqual(hits, {("PAY-INTEGER", "o-1")})
@@ -223,6 +260,11 @@ class Limits(unittest.TestCase):
 class Cli(unittest.TestCase):
     CLEAN = export(orders=[order("o-1", fulfilled=True)], payments=[payment("p-1", "o-1")],
                    events=[{"id": "evt-1", "times_processed": 1}])
+
+    def test_partly_empty_exports_still_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = run(SCRIPT, write(tmp, "unpaid.json", export(orders=[order("o-1")])))
+        self.assertEqual(code, 0, err)
 
     def test_clean_export_exits_0(self):
         with tempfile.TemporaryDirectory() as tmp:

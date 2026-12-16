@@ -1,6 +1,6 @@
 {
   "name": "defensive-audit-skills",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Seventeen defensive-only security audit skills, including money, payment, refund, quota and ownership reviews: a written-scope gate first, passive read-only checks by default, safe non-destructive validation only when authorised, and a report, fix, re-test and close-out workflow.",
   "author": {
     "name": "Raouf"

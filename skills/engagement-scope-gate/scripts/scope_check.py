@@ -6,12 +6,22 @@ Exit codes:
   1  out of scope, outside the time window, or a test type the scope does not allow: stop
   2  the scope file or the arguments are invalid: stop and fix the scope with its owner
 
+The scope file fails closed: unknown or repeated top-level keys, exclusions that are not one host, IP, range, repo,
+cloud account or environment, a wildcard over a single label such as *.com, IP ranges wider than /8 (IPv4) or /20
+(IPv6), IPv6 ranges that carry IPv4 addresses (IPv4-mapped, NAT64, 6to4), and a signature dated after the window
+starts all make it invalid. A target is one host of letters, digits, hyphens and underscores whose last label has a
+letter, one IP, one repo written as host/owner/name (bare, as a URL or as git@host:owner/name), one cloud account, or
+env:<name> with letters, digits, '-', '_' and '.'. Any other repo path, environment name, and an IPv6 address that
+carries an IPv4 address (IPv4-mapped, NAT64, 6to4) is refused, as a target, an asset or an exclusion.
+Active tests need the exact host or IP.
+
 Standard library only. It reads one local file and never touches the network.
 """
 import argparse
 import io
 import ipaddress
 import json
+import re
 import sys
 from datetime import date, datetime, timezone
 from urllib.parse import urlsplit
@@ -31,6 +41,17 @@ KINDS = {"domain": "domains", "ip": "ips", "repo": "repos", "cloud": "cloud_acco
 REPO_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 CLOUD_PREFIXES = ("aws:", "gcp:", "azure:")
 MAX_RATE = 10
+KNOWN_KEYS = frozenset({"engagement_id", "authorisation", "window", "assets", "exclusions", "allowed_tests",
+                        "rate_limit_per_second"})
+# ponytail: a sanity floor against "the whole internet" ranges, not an ownership proof; the signer still confirms
+# ownership of every listed range.
+MIN_IPV4_PREFIX = 8
+MIN_IPV6_PREFIX = 20
+NAT64_PREFIX = ipaddress.IPv6Network((0x64_FF9B << 96, 96))  # the RFC 6052 well-known NAT64 prefix
+# IPv6 blocks that carry IPv4 addresses (IPv4-mapped, NAT64, 6to4): a range there reaches IPv4 hosts.
+IPV4_CARRYING_BLOCKS = (ipaddress.ip_network("::ffff:0:0/96"), NAT64_PREFIX, ipaddress.ip_network("2002::/16"))
+MAX_HOST_LENGTH = 253
+LABEL = re.compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)")  # the underscore is allowed for _dmarc and _domainkey names
 # Payment providers' own domains. An audit never tests third-party payment infrastructure, live or sandbox, so these
 # are refused as targets and as scope assets. The list is not complete; the rule holds for providers it does not name.
 PAYMENT_PROVIDER_DOMAINS = frozenset({
@@ -76,6 +97,62 @@ def _strings(value, field):
     return [item.strip() for item in value]
 
 
+def _is_host(name):
+    """True for an ASCII host name of dot-separated labels (letters, digits, hyphen, underscore) whose last label has
+    a letter: no top-level domain is numeric, so 203.0.113.5-9, 3405803781 and 111122223333 are not host names."""
+    return (name.isascii() and 0 < len(name) <= MAX_HOST_LENGTH
+            and all(LABEL.fullmatch(label) for label in name.split("."))
+            and any(ch.isalpha() for ch in name.rsplit(".", 1)[-1]))
+
+
+def _domain_entry(text):
+    """A domain asset or exclusion: lowercased, no trailing dot, an optional leading *. over at least two labels."""
+    entry = text.lower().rstrip(".")
+    rest = entry[2:] if entry.startswith("*.") else entry
+    if not _is_host(rest) or (entry.startswith("*.") and rest.count(".") < 1):
+        raise ScopeError(f"domain {text!r} is not one host name (give an IDN in its xn-- form; a wildcard needs "
+                         f"at least two labels after *.)")
+    return entry
+
+
+def _exclusion(text):
+    """Return an exclusion as (kind, the same normalised value a target gets, the text as written), or refuse it."""
+    if text.startswith("*."):
+        return "domain", _domain_entry(text), text
+    kind, value = classify(text)
+    if kind in ("ip", "range") and _carries_ipv4(value):
+        raise ScopeError(f"exclusion {text!r} is an IPv6 address or range that carries IPv4 addresses (IPv4-mapped, "
+                         f"NAT64 or 6to4): write the IPv4 address or range")
+    if kind == "invalid" or not value:
+        raise ScopeError(f"exclusion {text!r} is not one host, IP, range, repo, cloud account or environment "
+                         f"(write a cloud account as aws:<id>, {HOW_TO_WRITE})")
+    if kind == "domain" and "." not in value:
+        raise ScopeError(f"exclusion {text!r} is a single label: write the full host name, or env:<name> for an "
+                         f"environment")
+    return kind, value, text
+
+
+def _unique_keys(pairs):
+    """object_pairs_hook for json.load: a repeated key is an error, never last-one-wins."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ScopeError(f"duplicate key {key!r}: a repeated key hides the first value")
+        result[key] = value
+    return result
+
+
+def _too_wide(entry):
+    network = ipaddress.ip_network(entry, strict=False)
+    return network.prefixlen < (MIN_IPV4_PREFIX if network.version == 4 else MIN_IPV6_PREFIX)
+
+
+def _carries_ipv4(entry):
+    """True for an IPv6 range that overlaps an IPv4-carrying block: listing it would reach IPv4 hosts."""
+    network = ipaddress.ip_network(entry, strict=False)
+    return network.version == 6 and any(network.overlaps(block) for block in IPV4_CARRYING_BLOCKS)
+
+
 def _is_ip(text):
     try:
         ipaddress.ip_network(text, strict=False)
@@ -84,28 +161,9 @@ def _is_ip(text):
         return False
 
 
-def load_scope(raw):
-    """Validate a parsed scope.json and return a normalised copy. Raises ScopeError."""
-    if not isinstance(raw, dict):
-        raise ScopeError("the scope must be a JSON object")
-    engagement_id = _text(raw.get("engagement_id"), "engagement_id")
-    auth = raw.get("authorisation")
-    if not isinstance(auth, dict):
-        raise ScopeError("authorisation is missing: written permission from the asset owner comes first")
-    granted_by = _text(auth.get("granted_by"), "authorisation.granted_by")
-    document = _text(auth.get("document"), "authorisation.document")
-    try:
-        date.fromisoformat(_text(auth.get("signed_on"), "authorisation.signed_on"))
-    except ValueError as err:
-        raise ScopeError("authorisation.signed_on must be a date, for example 2026-12-14") from err
-    if auth.get("asset_owner_confirmed") is not True:
-        raise ScopeError("authorisation.asset_owner_confirmed must be true: the signer owns or controls every listed asset")
-    window = raw.get("window")
-    if not isinstance(window, dict):
-        raise ScopeError("window is missing: the test period needs a start and an end")
-    start, end = _time(window.get("start"), "window.start"), _time(window.get("end"), "window.end")
-    if start >= end:
-        raise ScopeError("window.start must be before window.end")
+def _assets(raw):
+    """The listed assets, normalised; refuses an unknown kind, an empty list, a domain that is not one host name,
+    third-party payment infrastructure, and an IP range that is not one or is wider than the floors."""
     assets_raw = raw.get("assets")
     if not isinstance(assets_raw, dict):
         raise ScopeError("assets is missing")
@@ -115,12 +173,33 @@ def load_scope(raw):
     assets = {kind: _strings(assets_raw.get(kind), f"assets.{kind}") for kind in KINDS.values()}
     if not any(assets.values()):
         raise ScopeError("assets lists nothing: name every domain, IP range, repo, cloud account or environment in scope")
+    assets["domains"] = [_domain_entry(entry) for entry in assets["domains"]]
     providers = [entry for entry in assets["domains"] if is_payment_provider(entry)]
     if providers:
         raise ScopeError(f"assets list third-party payment infrastructure ({', '.join(providers)}): never a target")
     bad_ips = [entry for entry in assets["ips"] if not _is_ip(entry)]
     if bad_ips:
         raise ScopeError(f"not an IP address or range: {', '.join(bad_ips)}")
+    bad_repos = [entry for entry in assets["repos"] if normalise_repo(entry) is None]
+    if bad_repos:
+        raise ScopeError(f"not one repo: {', '.join(bad_repos)}; {HOW_TO_WRITE}")
+    bad_envs = [entry for entry in assets["environments"] if not ENV_NAME.fullmatch(entry.lower())]
+    if bad_envs:
+        raise ScopeError(f"not an environment name: {', '.join(bad_envs)}; use letters, digits, '-', '_' and '.'")
+    carriers = [entry for entry in assets["ips"] if _carries_ipv4(entry)]
+    if carriers:
+        raise ScopeError(f"IPv6 ranges that carry IPv4 addresses (IPv4-mapped, NAT64 or 6to4); list the IPv4 range "
+                         f"instead: {', '.join(carriers)}")
+    wide = [entry for entry in assets["ips"] if _too_wide(entry)]
+    if wide:
+        raise ScopeError(f"IP ranges wider than /{MIN_IPV4_PREFIX} (IPv4) or /{MIN_IPV6_PREFIX} (IPv6): "
+                         f"{', '.join(wide)}")
+    return assets
+
+
+def _tests_and_rate(raw):
+    """The allowed test types and the rate limit; refuses forbidden or unknown types, and an active test with no
+    usable rate limit."""
     tests = [t.lower() for t in _strings(raw.get("allowed_tests"), "allowed_tests")]
     if not tests:
         raise ScopeError("allowed_tests is empty: list each test type the owner agreed to")
@@ -134,6 +213,38 @@ def load_scope(raw):
     if set(tests) & ACTIVE:
         if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 < rate <= MAX_RATE:
             raise ScopeError(f"active tests need rate_limit_per_second above 0 and at most {MAX_RATE}")
+    return tests, rate
+
+
+def load_scope(raw):
+    """Validate a parsed scope.json and return a normalised copy. Raises ScopeError."""
+    if not isinstance(raw, dict):
+        raise ScopeError("the scope must be a JSON object")
+    unknown_keys = sorted(set(raw) - KNOWN_KEYS)
+    if unknown_keys:
+        raise ScopeError(f"unknown keys: {', '.join(unknown_keys)} (a misspelt key protects nothing)")
+    engagement_id = _text(raw.get("engagement_id"), "engagement_id")
+    auth = raw.get("authorisation")
+    if not isinstance(auth, dict):
+        raise ScopeError("authorisation is missing: written permission from the asset owner comes first")
+    granted_by = _text(auth.get("granted_by"), "authorisation.granted_by")
+    document = _text(auth.get("document"), "authorisation.document")
+    try:
+        signed_on = date.fromisoformat(_text(auth.get("signed_on"), "authorisation.signed_on"))
+    except ValueError as err:
+        raise ScopeError("authorisation.signed_on must be a date, for example 2026-12-14") from err
+    if auth.get("asset_owner_confirmed") is not True:
+        raise ScopeError("authorisation.asset_owner_confirmed must be true: the signer owns or controls every listed asset")
+    window = raw.get("window")
+    if not isinstance(window, dict):
+        raise ScopeError("window is missing: the test period needs a start and an end")
+    start, end = _time(window.get("start"), "window.start"), _time(window.get("end"), "window.end")
+    if start >= end:
+        raise ScopeError("window.start must be before window.end")
+    if signed_on > start.date():
+        raise ScopeError("authorisation.signed_on is after the window starts: the authorisation comes first")
+    assets = _assets(raw)
+    tests, rate = _tests_and_rate(raw)
     return {
         "engagement_id": engagement_id,
         "granted_by": granted_by,
@@ -141,23 +252,45 @@ def load_scope(raw):
         "start": start,
         "end": end,
         "assets": assets,
-        "exclusions": _strings(raw.get("exclusions"), "exclusions"),
+        "exclusions": [_exclusion(entry) for entry in _strings(raw.get("exclusions"), "exclusions")],
         "tests": frozenset(tests),
         "rate": rate,
     }
 
 
-def normalise_repo(text):
+# A repo is host/owner/name on a known host, written bare, as an http(s) or ssh:// URL, or as git@host:owner/name, with
+# or without .git and one trailing slash. Any other path part (a page path, a subgroup, an empty or dot segment), an
+# escape, a port, userinfo, a query or a fragment is refused rather than read as a repo.
+REPO_PREFIXES = ("https://", "http://", "ssh://git@", "ssh://", "git@")
+REPO_SEGMENT = re.compile(r"[a-z0-9_.-]*[a-z0-9_-][a-z0-9_.-]*")  # ASCII, and never only dots
+GIT_SUFFIXES = re.compile(r"(\.git)+$")
+HOW_TO_WRITE = "write a repo as host/owner/name, for example github.com/<owner>/<name>"
+ENV_NAME = re.compile(r"[a-z0-9._-]+")
+
+
+def _repo_segments(text):
+    """[host, owner] or [host, owner, name] for a repo or repo owner in an accepted written form, else None."""
     lowered = text.strip().lower()
-    for prefix in ("https://", "http://", "ssh://", "git@"):
-        if lowered.startswith(prefix):
-            lowered = lowered[len(prefix):]
-    head, _, rest = lowered.partition("/")
-    if ":" in head and head.split(":")[0] in REPO_HOSTS:  # git@github.com:owner/name
-        host, _, first = head.partition(":")
-        lowered = f"{host}/{first}/{rest}" if rest else f"{host}/{first}"
-    lowered = lowered.rstrip("/")
-    return lowered[:-4] if lowered.endswith(".git") else lowered
+    prefix = next((p for p in REPO_PREFIXES if lowered.startswith(p)), "")
+    rest = lowered[len(prefix):]
+    head, slash, tail = rest.partition("/")
+    if prefix.endswith("git@") and ":" in head:  # git@github.com:owner/name
+        rest = head.replace(":", "/", 1) + slash + tail
+    segments = rest.split("/")
+    if len(segments) > 2 and segments[-1] == "":
+        segments.pop()
+    if segments[0] not in REPO_HOSTS or not 2 <= len(segments) <= 3:
+        return None
+    return segments if all(REPO_SEGMENT.fullmatch(segment) for segment in segments[1:]) else None
+
+
+def normalise_repo(text):
+    """host/owner/name with one .git dropped, or None when the text is not one repo in an accepted form."""
+    segments = _repo_segments(text)
+    if segments is None or len(segments) != 3:
+        return None
+    name = segments[2][:-4] if segments[2].endswith(".git") else segments[2]
+    return "/".join(segments[:2] + [name]) if REPO_SEGMENT.fullmatch(name) else None
 
 
 def classify(target):
@@ -168,14 +301,17 @@ def classify(target):
     """
     text = target.strip()
     lowered = text.lower()
+    if not text.isascii():
+        return "invalid", text
     if "\\" in text or any(ch.isspace() or ord(ch) < 32 for ch in text):
         return "invalid", text
     if lowered.startswith(CLOUD_PREFIXES):
-        return "cloud", lowered
+        return ("cloud", lowered) if lowered.partition(":")[2] else ("invalid", text)
     if lowered.startswith("env:"):
-        return "environment", lowered[4:]
+        return ("environment", lowered[4:]) if ENV_NAME.fullmatch(lowered[4:]) else ("invalid", text)
     if lowered.startswith(("git@", "ssh://git@")):
-        return "repo", normalise_repo(lowered)
+        repo = normalise_repo(lowered)
+        return ("repo", repo) if repo else ("invalid", text)
     if _is_ip(text):
         return ("range", text) if "/" in text else ("ip", str(ipaddress.ip_address(text)))
     try:
@@ -185,27 +321,54 @@ def classify(target):
         return "invalid", text
     if "@" in parts.netloc:
         return "invalid", text
-    path = parts.path.strip("/")
-    if host in REPO_HOSTS and "/" in path:
-        return "repo", normalise_repo(f"{host}/{path}")
+    if host in REPO_HOSTS and parts.path not in ("", "/"):
+        segments = _repo_segments(lowered)
+        if segments is None:
+            return "invalid", text
+        if len(segments) == 3:
+            repo = normalise_repo(lowered)
+            return ("repo", repo) if repo else ("invalid", text)
+        # host/owner alone is the host
     if host and _is_ip(host):
         return "ip", str(ipaddress.ip_address(host))
+    if not _is_host(host):
+        return "invalid", text
     return "domain", host
 
 
 def _matches(kind, value, entry, exclusion=False):
     """An asset entry matches its exact name (or, with *., every name under it); an excluded domain also excludes
-    every name under it, so excluding payments.example.com keeps api.payments.example.com out too."""
+    every name under it, so excluding payments.example.com keeps api.payments.example.com out too, and excluding
+    *.payments.example.com keeps payments.example.com out as well. An excluded repo owner (host/owner) also excludes
+    every repo of that owner, and a trailing .git never tells an excluded repo apart."""
     if kind == "domain":
         entry = entry.lower().rstrip(".")
         if entry.startswith("*."):
-            return value.endswith(entry[1:])
+            return value.endswith(entry[1:]) or (exclusion and value == entry[2:])
         return value == entry or (exclusion and value.endswith("." + entry))
     if kind == "ip":
         return _is_ip(entry) and ipaddress.ip_address(value) in ipaddress.ip_network(entry, strict=False)
     if kind == "repo":
-        return value == normalise_repo(entry)
+        if not exclusion:
+            return value == normalise_repo(entry)
+        segments = _repo_segments(entry)
+        if segments is None:
+            return False
+        value, entry = GIT_SUFFIXES.sub("", value), GIT_SUFFIXES.sub("", "/".join(segments))
+        return value == entry or value.startswith(entry + "/")
     return value == entry.strip().lower()
+
+
+def _excluded(kind, value, exclusions):
+    """True when an exclusion, as written or as normalised, matches the target read as its own kind: env:203.0.113.5
+    excludes the IP 203.0.113.5, and the other way round: an environment target is also checked as the IP or host its
+    name reads as."""
+    readings = [(kind, value)]
+    if kind == "environment":
+        readings.append(classify(value))
+    return any(_matches(read_kind, candidate, entry, True)
+               for read_kind, candidate in readings if read_kind not in ("invalid", "range")
+               for _, normalised, written in exclusions for entry in (normalised, written))
 
 
 def check(scope, target, test, now):
@@ -222,11 +385,18 @@ def check(scope, target, test, now):
     if kind == "range":
         return False, f"OUT OF SCOPE: {value} is a range; check one address at a time. Stop."
     if kind == "invalid" or not value:
-        return False, (f"OUT OF SCOPE: cannot read one plain host from {target!r} (no credentials, backslashes or "
-                       f"spaces). Stop.")
+        return False, (f"OUT OF SCOPE: cannot read one plain host from {target!r} (no credentials, backslashes, "
+                       f"spaces, non-ASCII or characters outside host-name rules; give an IDN in its xn-- form, an "
+                       f"environment as env:<letters, digits, '-', '_', '.'>, {HOW_TO_WRITE}). Stop.")
+    if kind == "ip" and _carries_ipv4(value):
+        return False, (f"OUT OF SCOPE: {value} is an IPv6 address that carries an IPv4 address (IPv4-mapped, NAT64 or "
+                       f"6to4): write the IPv4 address. Stop.")
+    if test in ACTIVE and kind not in ("domain", "ip"):
+        return False, (f"OUT OF SCOPE: active tests need the exact host or IP; {kind} targets are for passive tests "
+                       f"only. Stop.")
     if kind == "domain" and is_payment_provider(value):
         return False, f"OUT OF SCOPE: {value} is third-party payment infrastructure; an audit never tests it. Stop."
-    if any(_matches(kind, value, entry, exclusion=True) for entry in scope["exclusions"]):
+    if _excluded(kind, value, scope["exclusions"]):
         return False, f"OUT OF SCOPE: {value} is excluded in {scope['engagement_id']}. Stop."
     if not any(_matches(kind, value, entry) for entry in scope["assets"][KINDS[kind]]):
         return False, f"OUT OF SCOPE: {value} ({kind}) is not listed in assets.{KINDS[kind]}. Stop."
@@ -243,7 +413,7 @@ def self_test():
                           "asset_owner_confirmed": True},
         "window": {"start": "2026-12-15T09:00:00Z", "end": "2026-12-15T17:00:00Z"},
         "assets": {"domains": ["example.com", "*.staging.example.com"], "ips": ["203.0.113.0/28"]},
-        "exclusions": ["payments.staging.example.com"],
+        "exclusions": ["payments.staging.example.com", "*.old.staging.example.com", "203.0.113.5"],
         "allowed_tests": ["tls-check", "data-review", "safe-validation"],
         "rate_limit_per_second": 1,
     }
@@ -268,6 +438,23 @@ def self_test():
         ("payment provider stops", not check(scope, "api.stripe.com", "tls-check", inside)[0]),
         ("credentials in a target stop", not check(scope, "https://u:p@example.com/", "tls-check", inside)[0]),
         ("an IP range stops", not check(scope, "203.0.113.0/28", "tls-check", inside)[0]),
+        ("a repo path that steps out of its repo is refused",
+         all(classify(target)[0] == "invalid" for target in ("github.com/example-org/new/../old",
+                                                              "https://github.com/example-org/new/%2e%2e/old",
+                                                              "git@github.com:example-org/new/tree/../../old"))),
+        ("a wildcard exclusion also stops its own name", not check(scope, "old.staging.example.com", "tls-check",
+                                                                   inside)[0]),
+        ("an IPv6 address that carries IPv4 is refused",
+         all(not check(scope, target, "tls-check", inside)[0] for target in ("::ffff:cb00:7104", "2002:cb00:7104::1"))),
+        ("a repo page path and an environment name with '/' are refused",
+         all(classify(target)[0] == "invalid" for target in ("github.com/example-org/app/pull/3", "env:prod/eu"))),
+        ("a dotted name with a numeric last label stops", not check(scope, "203.0.113.4-9", "tls-check", inside)[0]),
+        ("an exclusion that is an IP span, a bare account or one label is invalid",
+         all(invalid({"exclusions": [entry]}) for entry in ("203.0.113.5-9", "111122223333", "staging", "aws:"))),
+        ("an IPv6 range wider than /20 is invalid", invalid({"assets": {"ips": ["2001:db8::/19"]}})
+         and not invalid({"assets": {"ips": ["2001:db8::/20"]}})),
+        ("an IPv6 range that carries IPv4 is invalid",
+         all(invalid({"assets": {"ips": [entry]}}) for entry in ("::ffff:0:0/96", str(NAT64_PREFIX), "2002::/16"))),
         ("a scope listing denial of service is invalid", invalid({"allowed_tests": ["denial-of-service"]})),
         ("a scope listing a payment provider is invalid", invalid({"assets": {"domains": ["paypal.com"]}})),
         ("a scope with no authorisation is invalid", invalid({"authorisation": None})),
@@ -285,7 +472,8 @@ def main(argv=None):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Check a target and a test type against a written engagement scope.")
     parser.add_argument("scope", nargs="?", help="path to scope.json")
-    parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>")
+    parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>; "
+                                         "a repo, cloud account or env:<name> is for passive tests only")
     parser.add_argument("--test", help="test type, for example tls-check or safe-validation")
     parser.add_argument("--validate", action="store_true", help="only check that the scope file is complete")
     parser.add_argument("--self-test", action="store_true", help="run the built-in cases and exit")
@@ -297,7 +485,7 @@ def main(argv=None):
         return 2
     try:
         with open(args.scope, encoding="utf-8-sig") as handle:
-            scope = load_scope(json.load(handle))
+            scope = load_scope(json.load(handle, object_pairs_hook=_unique_keys))
     except UnicodeDecodeError:
         print(f"INVALID SCOPE: {args.scope} is not UTF-8 text; save it as UTF-8")
         return 2
@@ -312,7 +500,8 @@ def main(argv=None):
         return 2
     if args.validate:
         print(f"VALID SCOPE: {scope['engagement_id']}, authorised by {scope['granted_by']} ({scope['document']}), "
-              f"{scope['start'].isoformat()} to {scope['end'].isoformat()}, tests: {', '.join(sorted(scope['tests']))}")
+              f"{scope['start'].isoformat()} to {scope['end'].isoformat()}, tests: {', '.join(sorted(scope['tests']))}, "
+              f"exclusions: {', '.join(f'{kind} {value}' for kind, value, _ in scope['exclusions']) or 'none'}")
         return 0
     if not args.target or not args.test:
         print("INVALID ARGUMENTS: give --target and --test, or --validate")

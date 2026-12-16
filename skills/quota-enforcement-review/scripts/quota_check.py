@@ -8,13 +8,14 @@ Input:
   {"limits": [{"tenant": "t1", "metric": "api_calls", "limit": 1000, "window": "hour"}],
    "usage":  [{"id": "u1", "tenant": "t1", "metric": "api_calls", "units": 3, "at": "2026-12-15T10:05:00Z"}]}
   window is hour, day or month. Usage is bucketed by UTC hour, day or month per tenant and metric, and every
-  limit row is checked on its own. A usage id counts once: a repeat is QTA-DUP (double metering), not summed again.
+  limit row is checked on its own. A usage id that appears more than once is QTA-DUP (double metering). A repeat
+  for the same tenant and metric is not summed again; under another tenant or metric it is still summed there.
 
 Checks:
   QTA-OVER          HIGH    units in one window bucket exceed the limit
   QTA-NONPOSITIVE   MEDIUM  units is zero, negative or not an integer, or units or a limit is out of range
                             (10^18 or more either way); such units are not summed and such a limit is not compared
-  QTA-DUP           HIGH    a usage id appears more than once (double metering)
+  QTA-DUP           HIGH    a usage id appears more than once, under any tenant or metric (double metering)
   QTA-NO-LIMIT      MEDIUM  usage for a tenant and metric that has no limit
   QTA-BAD-TIME      MEDIUM  a time that is missing, unparsable or has no time zone
 
@@ -22,7 +23,8 @@ Usage:
   python quota_check.py export.json [--json]
   python quota_check.py --self-test
 Exit 0: no findings. Exit 1: findings. Exit 2: bad input (a missing path, a folder, an empty file, bytes that are
-not UTF-8, invalid or too deeply nested JSON, or JSON that is not the shape above), printed as one line on stderr.
+not UTF-8, invalid or too deeply nested JSON, a repeated JSON key, JSON that is not the shape above, or an export
+with no limits and no usage), printed as one line on stderr.
 Values from the export are printed with control and line-separator characters escaped, so they cannot add a line.
 """
 import argparse
@@ -91,6 +93,8 @@ def validate(export):
     for i, row in enumerate(export["usage"]):
         if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("id", "tenant", "metric")):
             raise ValueError(f"usage[{i}]: needs string id, tenant and metric")
+    if not export["limits"] and not export["usage"]:
+        raise ValueError("the export holds no limits or usage records, so nothing was checked")
 
 
 def audit(export):
@@ -103,14 +107,16 @@ def audit(export):
                          "message": message.translate(CONTROL)})
 
     limited = {(row["tenant"], row["metric"]) for row in export["limits"]}
-    seen, counted, unlimited = set(), {}, {}
+    ids, events, counted, unlimited = set(), set(), {}, {}
     for row in export["usage"]:
         rid, pair, units = row["id"], (row["tenant"], row["metric"]), row.get("units")
         moment = parse_time(row.get("at"))
-        if rid in seen:
+        if rid in ids:
             add("QTA-DUP", rid, "usage id appears more than once (double metering)")
+        if (pair, rid) in events:  # the same event again: not summed twice
             continue
-        seen.add(rid)
+        ids.add(rid)
+        events.add((pair, rid))
         if out_of_range(units):
             add("QTA-NONPOSITIVE", rid, "units out of range (10^18 or more either way); not summed")
         elif not is_int(units):
@@ -148,6 +154,16 @@ def counts(findings):
     return tally
 
 
+def _unique_keys(pairs):
+    """json object_pairs_hook: a repeated key is an error, never last-one-wins (it would hide the first value)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def load_export(path):
     """Read and parse the export. Raises ValueError (one-line message) for any bad input."""
     if os.path.isdir(path):
@@ -162,7 +178,8 @@ def load_export(path):
     if not text.strip():
         raise ValueError(f"{path}: empty file")
     try:
-        return json.loads(text, parse_int=read_int)  # a long integer becomes OUT_OF_RANGE, never an int
+        # A long integer becomes OUT_OF_RANGE, never an int.
+        return json.loads(text, parse_int=read_int, object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError) as err:  # deep nesting raises RecursionError, not ValueError
         raise ValueError(f"{path}: invalid JSON ({err})") from None
 
@@ -192,6 +209,12 @@ def self_test():
         ("zero, negative, float and bool units", found([ev("a", 0), ev("b", -1), ev("c", 1.5), ev("d", True)])
          == ["QTA-NONPOSITIVE"]),
         ("a repeated id is double metering, counted once", found([ev("a", 6), ev("a", 6)]) == ["QTA-DUP"]),
+        ("the same id for another tenant is a repeat",
+         found([ev("a", 6), ev("a", 6, tenant="u")], [limit, {**limit, "tenant": "u"}]) == ["QTA-DUP"]),
+        ("the same id for another metric is a repeat, and is summed there",
+         found([ev("a", 6), {**ev("a", 6), "metric": "n"}, {**ev("b", 5), "metric": "n"}],
+               [limit, {**limit, "metric": "n"}]) == ["QTA-DUP", "QTA-OVER"]),
+        ("an export with no records is refused", rejects({"limits": [], "usage": []})),
         ("usage with no limit", found([ev("a", tenant="u")]) == ["QTA-NO-LIMIT"]),
         ("a time with no zone", found([ev("a", at="2099-01-01T10:00:00")]) == ["QTA-BAD-TIME"]),
         ("units or a limit of 10^18 or more is out of range", found([ev("a", 10**18)]) == ["QTA-NONPOSITIVE"]

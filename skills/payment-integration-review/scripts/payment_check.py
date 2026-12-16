@@ -10,7 +10,7 @@ Input (amounts are integers in minor units, for example cents):
    "events":   [{"id", "times_processed"}]}
 A payment succeeded when its status is "succeeded" (any case): map the provider's success status to it.
 
-Order ids are unique, compared as text (7 and "7" are the same order): a repeated order id is bad input.
+Order and payment ids are unique, compared as text (7 and "7" are the same order): a repeated id is bad input.
 
 Checks:
   PAY-DUP-EVENT          HIGH    an event id processed more than once, summed over all its rows
@@ -19,15 +19,18 @@ Checks:
   PAY-CURRENCY           HIGH    a succeeded payment's currency differs from its order's
   PAY-UNPAID-FULFILMENT  HIGH    an order fulfilled with no succeeded payment
   PAY-ORPHAN             MEDIUM  a payment for an order the export does not hold
-  PAY-INTEGER            HIGH    an amount that is not an integer (a float, a string, a bool or missing) or is out
-                                 of range (10^18 minor units or more); its order's total is not compared
+  PAY-INTEGER            HIGH    an amount that is not an integer (a float, a string, a bool or missing), is below 0,
+                                 or is out of range (10^18 minor units or more). Such an order amount means that
+                                 order's total is not compared; such a payment is left out of the sum and the other
+                                 payments are still compared, so it cannot hide a second charge
 Control characters and line separators in export values are escaped (\\x0a, \\u2028), so no value can forge a line.
 
 Usage:
   python payment_check.py export.json [--json]
   python payment_check.py --self-test
 Exit 0: no findings. Exit 1: findings. Exit 2: bad input (a missing path, a folder, an empty file, bytes that
-are not UTF-8, invalid JSON, the wrong shape or a repeated order id), printed as one line on stderr.
+are not UTF-8, invalid JSON, a repeated JSON key, the wrong shape, a repeated order or payment id, or an export
+whose orders, payments and events lists are all empty), printed as one line on stderr.
 """
 import argparse
 import io
@@ -59,8 +62,22 @@ def parse_int(text):
     return Huge(text) if len(text.lstrip("-")) > 18 else int(text)
 
 
+def _unique_keys(pairs):
+    """json object_pairs_hook: a repeated key is an error, never last-one-wins (it would hide the first value)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def is_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and abs(value) < LIMIT
+
+
+def is_amount(value):
+    return is_int(value) and value >= 0
 
 
 def is_key(value):  # ids compare as text, so a huge integer id is its digits
@@ -104,6 +121,13 @@ def validate(data):
         if str(record["id"]) in seen:
             raise ValueError(f"orders[{i}].id duplicates an earlier order")
         seen.add(str(record["id"]))
+    seen = set()
+    for i, record in enumerate(data["payments"]):  # fail closed: which order a repeated payment id paid is unknowable
+        if str(record["id"]) in seen:
+            raise ValueError(f"payments[{i}].id duplicates an earlier payment")
+        seen.add(str(record["id"]))
+    if not any(data[key] for key in FIELDS):
+        raise ValueError("the export holds no orders, payments or events records, so nothing was checked")
 
 
 def read_export(path):
@@ -122,11 +146,12 @@ def read_export(path):
     if not text.strip():
         raise ValueError(f"{path} is empty")
     try:
-        return json.loads(text, parse_int=parse_int)
+        return json.loads(text, parse_int=parse_int, object_pairs_hook=_unique_keys)
     except json.JSONDecodeError as err:
         raise ValueError(f"{path} is not valid JSON (line {err.lineno}, column {err.colno})") from None
     except (ValueError, RecursionError) as err:
-        raise ValueError(f"{path} is not a usable JSON export: {type(err).__name__}") from None
+        reason = str(err).splitlines()[0][:200] if isinstance(err, ValueError) else type(err).__name__
+        raise ValueError(f"{path} is not a usable JSON export: {reason}") from None
 
 
 def check(data):
@@ -139,17 +164,19 @@ def check(data):
                          "record": str(record).translate(CONTROL), "message": message.translate(CONTROL)})
 
     def not_integer(what, value):  # never repr() an out-of-range int: Python refuses one of over 4300 digits
+        if is_int(value):
+            return f"{what} amount {value} is below 0"
         if isinstance(value, (Huge, int)) and not isinstance(value, bool):
             return f"{what} amount is out of range (10^18 minor units or more)"
         return f"{what} amount {repr(value)[:40]} is not an integer in minor units"
 
     orders = {str(order["id"]): order for order in data["orders"]}  # validate() made the ids unique
     for order in data["orders"]:
-        if not is_int(order.get("amount")):
+        if not is_amount(order.get("amount")):
             add("PAY-INTEGER", order["id"], not_integer("order", order.get("amount")))
     captured = {}  # order id -> its succeeded payments
     for pay in data["payments"]:
-        if not is_int(pay.get("amount")):
+        if not is_amount(pay.get("amount")):
             add("PAY-INTEGER", pay["id"], not_integer("payment", pay.get("amount")))
         order = orders.get(str(pay["order_id"]))
         if order is None:
@@ -163,10 +190,11 @@ def check(data):
         pays = captured.get(key, [])
         if order["fulfilled"] and not pays:
             add("PAY-UNPAID-FULFILMENT", order["id"], "order fulfilled with no succeeded payment")
-        # Sum per order, so a split payment that adds up is clean and a second charge is not. A non-integer or
-        # out-of-range amount is already PAY-INTEGER, so that order's total is not compared.
-        same = [pay for pay in pays if same_currency(pay["currency"], order["currency"])]
-        if same and is_int(order.get("amount")) and all(is_int(pay.get("amount")) for pay in same):
+        # Sum per order, so a split payment that adds up is clean and a second charge is not. A payment whose
+        # amount is not an integer, is out of range or is below 0 is already PAY-INTEGER: it is left out of the
+        # sum, never the whole order, so it cannot hide a second charge among the others.
+        same = [pay for pay in pays if same_currency(pay["currency"], order["currency"]) and is_amount(pay.get("amount"))]
+        if same and is_amount(order.get("amount")):
             total = sum(pay["amount"] for pay in same)
             if total != order["amount"]:
                 for pay in same:
@@ -239,6 +267,14 @@ def self_test():
         ("a wrong shape or a repeated order id is rejected",
          all(rejected(d) for d in ([], {}, {**clean, "events": {}}, {**clean, "orders": [{"id": "o1"}]},
                                    {**clean, "orders": [order("o1"), order("o1")]}))),
+        ("a payment below 0 is reported and cannot hide a second charge",
+         {("PAY-INTEGER", "p2"), ("PAY-AMOUNT", "p1")} <= hits(payments=[pay("p1", "o1", 200), pay("p2", "o1", -100)])),
+        ("a non-integer or out-of-range payment cannot hide a second charge",
+         all({("PAY-INTEGER", "p3"), ("PAY-AMOUNT", "p1")} <= hits(payments=[pay("p1", "o1"), pay("p2", "o1"),
+                                                                            pay("p3", "o1", odd_amount)])
+             for odd_amount in ("x", 10**18))),
+        ("a repeated payment id is rejected", rejected({**clean, "payments": [pay("p1", "o1"), pay("p1", "o1")]})),
+        ("an export with no records is rejected", rejected({"orders": [], "payments": [], "events": []})),
         ("control characters in a value are escaped",
          check({**clean, "events": [{"id": "e\n1\u2028", "times_processed": 2}]})[0]["record"] == "e\\x0a1\\u2028"),
     ]
