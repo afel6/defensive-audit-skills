@@ -486,12 +486,13 @@ class Manifests(unittest.TestCase):
     def test_ci_jobs_are_pinned_bounded_and_keep_no_credentials(self):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         jobs = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
-        self.assertEqual(len(jobs), 3, jobs)
+        self.assertEqual(len(jobs), 4, jobs)
+        self.assertIn("validate-directory", jobs)
         self.assertEqual(len(re.findall(r"^    timeout-minutes: \d+\n", ci, re.M)), len(jobs))
         for uses in re.findall(r"uses: (\S+)", ci):
             self.assertRegex(uses, r"@[0-9a-f]{40}$", f"{uses} is not pinned by SHA")
         checkouts = re.findall(r"uses: actions/checkout@\S+[^\n]*\n((?:        [^\n]*\n)*)", ci)
-        self.assertEqual(len(checkouts), 4)
+        self.assertEqual(len(checkouts), 5)
         for block in checkouts:
             self.assertIn("persist-credentials: false", block)
 
