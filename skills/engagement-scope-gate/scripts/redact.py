@@ -13,7 +13,8 @@ Each match becomes [REDACTED:<kind>:<fp>], where <fp> is an 8-hex-digit HMAC und
 findings can be tied together within one run, never across runs, and a short value cannot be recovered from its tag.
 Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they
 pass the mod-97 check. Text inside an existing [REDACTED:...] tag is never redacted again, and a run repeats its passes
-until a pass masks nothing, so a second run masks nothing more. Standard library only; no network.
+until a pass masks nothing, at most 3 times; if the third still masks, all text left outside tags is masked
+as `unsettled`. A second run masks nothing more. Standard library only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret, personal data or
 financial data.
 """
@@ -380,18 +381,30 @@ def _spans(text, layer):
     return spans
 
 
+MAX_PASSES = 3  # a chain of glued values frees one more value per pass; past this, the rest is masked whole
+
+
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone.
 
     One pass can show a value that a pass over its own result masks (a token glued to a masked card number), so passes
-    repeat until one masks nothing. Each pass that masks something turns some text outside tags into a tag, so the
-    loop ends."""
+    repeat until one masks nothing, at most MAX_PASSES times. If the last pass still masked something, values are glued
+    in a chain, and every piece of text left outside tags is masked whole as `unsettled`: the safe failure, in one
+    linear step, so a run stays linear and never shows what a later pass would mask."""
     counts = Counter()
-    while True:
+    for _ in range(MAX_PASSES):
         text, found = _redact_once(text)
         if not found:
             return text, counts
         counts += found
+    parts = TAG.split(text)  # odd indexes are tags
+    for i in range(0, len(parts), 2):
+        core = parts[i].strip()
+        if core:
+            start = parts[i].index(core)
+            parts[i] = parts[i][:start] + _tag("unsettled", core) + parts[i][start + len(core):]
+            counts["unsettled"] += 1
+    return "".join(parts), counts
 
 
 def _redact_once(text):

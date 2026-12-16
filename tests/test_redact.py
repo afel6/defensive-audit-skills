@@ -219,6 +219,11 @@ REGRESSIONS = [
 ]
 HOSTILE_BYTES = 200 * 1024
 HOSTILE_SECONDS = 2.0
+# Fixed-length tokens with no right boundary, glued one after another: each pass of the redactor frees the next one.
+# Built at run time; made up.
+GLUED_GOOGLE = "AI" + "za" + "Sy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+GLUED_NPM = "np" + "m_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+GLUED_UNITS = (GLUED_GOOGLE, GLUED_NPM, GLUED_NPM + "4111" + "1111" * 3)
 
 
 def hostile(head, unit, tail=""):
@@ -248,7 +253,7 @@ HOSTILE = [
     hostile("token=\npassword", " "), hostile("", 'token=\n"secret"'), hostile("Cookie: a bearer\n", "a"),
     hostile('curl -b "', "="), hostile("curl --cookie '", "a="), hostile("cookies={", ":"), hostile("cookies = {", "a:"),
     hostile("", "curl -b 'a="), hostile("", "cookies={a:"), hostile("", "authorization="), hostile("", "api_key: bearer "),
-]
+] + [hostile("", unit) for unit in GLUED_UNITS]
 
 # The differential corpus: every shape is built from a line prefix, a label, a separator, a value and a suffix. Each
 # secret is a made-up value built at run time and appears once, so its absence from the output means it was masked.
@@ -611,6 +616,20 @@ class UnmaskedBefore(unittest.TestCase):
         again = [(text[:80], rd.redact(once)[1]) for text, _ in itertools.chain(differential_corpus(), mixed_corpus())
                  for once in [redacted_now(text)] if rd.redact(once)[1]]
         self.assertEqual(again[:5], [], f"{len(again)} shapes mask more on a second run")
+
+    def test_a_chain_of_glued_tokens_is_masked_in_one_run(self):
+        for unit in GLUED_UNITS:
+            for count in (2, 3, 5, 50):
+                with self.subTest(unit=unit[:6], count=count):
+                    once = rd.redact("paid " + unit * count + " today")[0]
+                    self.assertNotIn(unit[4:20], once)
+                    self.assertEqual(rd.redact(once)[1], {})
+
+    def test_a_card_glued_to_a_token_keeps_one_tag_each(self):
+        token = "github" + "_pat_" + "A1b2C3d4E5" * 3
+        text, counts = rd.redact("paid " + Financial.CARD + token)
+        self.assertRegex(text, r"\Apaid \[REDACTED:card-number:[0-9a-f]{8}\]\[REDACTED:github-token:[0-9a-f]{8}\]\Z")
+        self.assertEqual(counts, {"card-number": 1, "github-token": 1})
 
     def test_prose_near_these_forms_is_kept(self):
         for text in KEPT_PROSE:
