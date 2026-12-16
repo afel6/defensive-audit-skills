@@ -13,7 +13,8 @@ from helpers import REDACT, load, run
 rd = load(REDACT)
 BASELINE = load(Path(__file__).resolve().parent / "redact_baseline.py")
 BASELINE_V020 = load(Path(__file__).resolve().parent / "redact_baseline_v020.py")
-ORACLES = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020}
+BASELINE_V021 = load(Path(__file__).resolve().parent / "redact_baseline_v021.py")
+ORACLES = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020, "v0.2.1": BASELINE_V021}
 
 # Token-shaped values are built here at run time, so no literal secret pattern is committed to the repo.
 FAKE = {
@@ -516,6 +517,9 @@ class Differential(unittest.TestCase):
     def test_nothing_the_v020_redactor_masked_is_kept_now(self):
         self.assert_masks_what(BASELINE_V020)
 
+    def test_nothing_the_v021_redactor_masked_is_kept_now(self):
+        self.assert_masks_what(BASELINE_V021)
+
     def test_nothing_either_earlier_redactor_masked_is_kept_now(self):
         shapes, offenders = 0, []
         for text, secrets in itertools.chain(differential_corpus(), mixed_corpus()):
@@ -539,6 +543,43 @@ class Differential(unittest.TestCase):
         for text in texts:
             spans = [[(m.span(), m.span("v")) for m in p.finditer(text)] for p in (old, new)]
             self.assertEqual(spans[0], spans[1], repr(text[:80]))
+
+
+# Forms no earlier release masked: (name, text, secret). The secret is built at run time.
+LIVE = "sk" + "_live_" + "Qw3" * 8
+UNMASKED_BEFORE = [
+    ("an Authorization value in double quotes", 'Authorization: Bearer "' + VALUE + '"', VALUE),
+    ("an Authorization value in single quotes", "authorization: bearer '" + VALUE + "'", VALUE),
+    ("a 12-character Bearer value after a key name", "api_key: Bearer " + VALUE[:12], VALUE[:12]),
+    ("a live key that runs on past a dot", "Bearer " + LIVE + "." + VALUE, VALUE),
+    ("a live key that runs on past a dash", "Bearer " + LIVE + "-" + VALUE, VALUE),
+    ("a JWT that runs on past its end", "Bearer " + FAKE["jwt"] + "~" + VALUE, VALUE),
+    ("a cookie given to curl with -b", 'curl -b "sid=' + VALUE + '" https://app.example.test/', VALUE),
+    ("a cookie given to curl with --cookie", "curl --cookie 'sid=" + VALUE + "' https://app.example.test/", VALUE),
+    ("a cookie in a code dictionary", "cookies = {'sid': '" + VALUE + "'}", VALUE),
+    ("a lower-case authorization pair", "GET /api?authorization=" + VALUE + "&page=2", VALUE),
+]
+KEPT_PROSE = ["Bearer tokens are short-lived.", "authorization=none", "git checkout -b feature-branch",
+              "cookies = {}", "Send the Bearer token in the header."]
+
+
+class UnmaskedBefore(unittest.TestCase):
+    def test_forms_no_earlier_release_masked_are_masked(self):
+        for name, text, secret in UNMASKED_BEFORE:
+            with self.subTest(name=name):
+                self.assertIn(secret, BASELINE_V021.redact(text)[0])  # the case pins a form 0.2.1 showed
+                out, counts = rd.redact(text)
+                self.assertNotIn(secret, out)
+                self.assertGreater(sum(counts.values()), 0)
+
+    def test_check_exits_1_on_each_form(self):
+        for name, text, _ in UNMASKED_BEFORE:
+            with self.subTest(name=name):
+                self.assertEqual(run(REDACT, "--check", stdin=text + "\n")[0], 1)
+
+    def test_prose_near_these_forms_is_kept(self):
+        for text in KEPT_PROSE:
+            self.assertEqual(rd.redact(text), (text, Counter()), text)
 
 
 class Regressions(unittest.TestCase):
