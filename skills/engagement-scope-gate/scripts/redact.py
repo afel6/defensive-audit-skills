@@ -164,6 +164,20 @@ V020_PATTERNS = (
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
                          r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"), None),
 )
+# Forms no earlier release masked, a third rule set run on the original text and joined with the other two: a quoted
+# Authorization value, a Bearer value after a key name, a Bearer value that runs on past a token, a cookie given to curl,
+# a cookie dictionary and a lower-case authorization pair.
+EXTRA_PATTERNS = (
+    ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[\"']?[ \t]*[:=][ \t]*[\"']?bearer[ \t]+"
+                               r"(?P<q>[\"'])(?P<v>[^\"'\n]{6,})(?P=q)")),
+    ("bearer-token", re.compile(KEY + r"[\"']?bearer[ \t]+(?P<v>[^\s\"',;]{6,})")),
+    ("bearer-token", re.compile(r"(?i)\bbearer[ \t]+(?P<v>[\w.~+/-]{16,}=*)", re.A)),
+    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<q>[\"'])(?P<v>[^\"'\n]*=[^\"'\n]*)(?P=q)")),
+    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<v>[^\s\"';=]+=[^\s\"']*)")),
+    ("session-header", re.compile(r"(?i)\bcookies[ \t]*[:=][ \t]*\{(?P<v>[^{}\n]*:[^{}\n]*)\}")),
+    ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[ \t]*=[ \t]*(?:(?:bearer|basic|digest|token)[ \t]+)?"
+                               r"(?P<v>[^\s&\"',;]{6,})")),
+)
 # The part of a value piece that gets tagged: from its first to its last character that is not a space, ; or ,.
 CORE = re.compile(r"[^\s;,](?:[^\n]*[^\s;,])?")
 GROUP = re.compile(r"[ -]?[A-Za-z0-9]+")
@@ -313,6 +327,13 @@ def _v020_layer(text, make):
     return text
 
 
+def _extra_layer(text, make):
+    """The rules for forms no earlier release masked: `text` with each value they mask replaced by make(kind, value)."""
+    for kind, pattern in EXTRA_PATTERNS:
+        text = _sub_outside_tags(pattern, _replacer(kind, None, make, make), text)
+    return text
+
+
 def _spans(text, layer):
     """(start, end, kind) in `text` of each value `layer` masks.
 
@@ -341,11 +362,13 @@ def _spans(text, layer):
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone.
 
-    The spans this version's rules mask and the spans the 0.2.0 rules mask, each found on the original text, are
-    merged where they overlap; each merged span becomes one tag, of the kind of its first span."""
+    The spans this version's rules mask, the spans the 0.2.0 rules mask and the spans the extra rules mask, each found
+    on the original text, are merged where they overlap; each merged span becomes one tag, of the kind of its first
+    span."""
     merged = []
     # sorted() is stable, so at the same start a span of this version's rules comes first and gives the kind
-    for start, end, kind in sorted(_spans(text, _current_layer) + _spans(text, _v020_layer), key=lambda span: span[0]):
+    for start, end, kind in sorted(_spans(text, _current_layer) + _spans(text, _v020_layer)
+                                     + _spans(text, _extra_layer), key=lambda span: span[0]):
         if merged and start < merged[-1][1]:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]), merged[-1][2])
         else:
@@ -387,6 +410,7 @@ def self_test():
         ("a mod-97-invalid IBAN is kept", kinds("GB00 WEST 1234 5698 7654 32")["iban"] == 0),
         ("an email keeps its domain", "@example.org" in redact("bob@example.org")[0]),
         ("a quoted password is masked whole", "horse" not in redact('password: "correct horse"')[0]),
+        ("a quoted Bearer value is masked", "horse" not in redact('Authorization: Bearer "correct horse"')[0]),
         ("redaction is idempotent", redact(once) == (once, Counter())),
         ("plain text is left alone", redact("nothing secret here") == ("nothing secret here", Counter())),
         ("a BOM-less UTF-16 input is refused", refused("plain text".encode("utf-16-le"))),
