@@ -1,0 +1,27 @@
+{
+  "name": "defensive-audit-skills",
+  "displayName": "Defensive Audit Skills",
+  "version": "0.2.2",
+  "description": "Light directory edition: defensive-only security audit skills — written scope first, passive by default, safe validation only when authorised — skills only, no hooks, scripts or runtime state.",
+  "author": {
+    "name": "Raouf",
+    "url": "https://github.com/afel6"
+  },
+  "homepage": "https://github.com/afel6/defensive-audit-skills",
+  "repository": "https://github.com/afel6/defensive-audit-skills",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "defensive",
+    "audit",
+    "scope",
+    "appsec",
+    "detection",
+    "incident-response",
+    "payments",
+    "refunds",
+    "invoices",
+    "quotas",
+    "authorisation"
+  ]
+}
