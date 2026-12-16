@@ -11,14 +11,16 @@ byte without a byte-order mark is refused). The gate fails closed: it never cert
 
 Each match becomes [REDACTED:<kind>:<fp>], where <fp> is an 8-hex-digit HMAC under a key made fresh for each run:
 findings can be tied together within one run, never across runs, and a short value cannot be recovered from its tag.
-Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they pass the mod-97 check. Text inside an existing [REDACTED:...] tag is
-never redacted again; a second run can still mask a little more (see Known limits in CHANGELOG.md). Standard library
-only; no network.
+Email addresses keep their domain. Card numbers are redacted only when they pass the Luhn check, IBANs only when they
+pass the mod-97 check. Text inside an existing [REDACTED:...] tag is never redacted again, and a run repeats its passes
+until a pass masks nothing, at most 3 times; if the third still masks, all text left outside tags is masked
+as `unsettled`. A second run masks nothing more. Standard library only; no network.
 The patterns catch common formats only, so a clean result is not proof that a text holds no secret, personal data or
 financial data.
 """
 import argparse
 import codecs
+import functools
 import hmac
 import io
 import itertools
@@ -34,6 +36,16 @@ KEY_NAME = (r"(?i)(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{0,80}?(?:password|passwd|pw
             r"|auth[_-]?token|token(?![A-Za-z])|passphrase|account[_-]?key|shared[_-]?access[_-]?key))[A-Za-z0-9_-]{1,80}")
 SEPARATOR = r"[\"']?\s*(?:[:=]|%3[dD])\s*"
 KEY = KEY_NAME + SEPARATOR
+# Every key name either key-name pattern finds holds one of these words: text with none of them skips those patterns.
+KEY_HINT = re.compile(r"(?i)pass|pwd|secret|token|key")
+
+
+def _patterns(patterns, text):
+    """`patterns` without the ones built on a key name when `text` holds no key word: they cannot match it."""
+    keyless = KEY_HINT.search(text) is None
+    return [row for row in patterns if not (keyless and row[1].pattern.startswith((KEY_NAME, V020_KEY)))]
+
+
 _RUN_KEY = secrets.token_bytes(32)  # fresh for each run: a tag never matches across runs
 
 
@@ -164,6 +176,20 @@ V020_PATTERNS = (
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@[^\s:]+:)(?P<v>[A-Za-z0-9._%+-]+)@"
                          r"(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"), None),
 )
+# Forms no earlier release masked, a third rule set run on the original text and joined with the other two: a quoted
+# Authorization value, a Bearer value after a key name, a Bearer value that runs on past a token, a cookie given to curl,
+# a cookie dictionary and a lower-case authorization pair.
+EXTRA_PATTERNS = (
+    ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[\"']?[ \t]*[:=][ \t]*[\"']?bearer[ \t]+"
+                               r"(?P<q>[\"'])(?P<v>[^\"'\n]{6,})(?P=q)")),
+    ("bearer-token", re.compile(KEY + r"[\"']?bearer[ \t]+(?P<v>[^\s\"',;]{6,})")),
+    ("bearer-token", re.compile(r"(?i)\bbearer[ \t]+(?P<v>[\w.~+/-]{16,}=*)", re.A)),
+    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<q>[\"'])(?P<v>[^\"'\n=]*=[^\"'\n]*)(?P=q)")),
+    ("session-header", re.compile(r"(?<![\w-])(?:-b|--cookie)[ \t]+(?P<v>[^\s\"';=]+=[^\s\"']*)")),
+    ("session-header", re.compile(r"(?i)\bcookies[ \t]*[:=][ \t]*\{(?P<v>[^{}\n:]*:[^{}\n]*)\}")),
+    ("auth-header", re.compile(r"(?i)\b(?:proxy-)?authorization[ \t]*=[ \t]*(?:(?:bearer|basic|digest|token)[ \t]+)?"
+                               r"(?P<v>[^\s&\"',;]{6,})")),
+)
 # The part of a value piece that gets tagged: from its first to its last character that is not a space, ; or ,.
 CORE = re.compile(r"[^\s;,](?:[^\n]*[^\s;,])?")
 GROUP = re.compile(r"[ -]?[A-Za-z0-9]+")
@@ -272,10 +298,20 @@ def _replacer(kind, validator, tag, make):
     return replace
 
 
+@functools.lru_cache(maxsize=2)
+def _split_at_tags(text):
+    """TAG.split(text), kept while the patterns leave the text unchanged. Callers never change the list."""
+    return TAG.split(text)
+
+
 def _sub_outside_tags(pattern, replace, text):
     """`text` with `pattern` replaced in each piece between existing tags; the tags stay as they are."""
-    parts = TAG.split(text)  # odd indexes are tags
-    return "".join(part if i % 2 else pattern.sub(replace, part) for i, part in enumerate(parts))
+    parts = _split_at_tags(text)  # odd indexes are tags
+    pieces = set(parts[i] for i in range(0, len(parts), 2))
+    hits = {part for part in pieces if pattern.search(part)}  # each distinct piece is searched once
+    if not hits:  # a piece the pattern does not match is left as it is
+        return text
+    return "".join(pattern.sub(replace, part) if i % 2 == 0 and part in hits else part for i, part in enumerate(parts))
 
 
 def _current_layer(text, make):
@@ -298,18 +334,25 @@ def _current_layer(text, make):
             return _swap_value(match, _mask_outside_tags(kind, match.group("v"), make))
         return replace
 
-    for kind, pattern, validator in PATTERNS:
+    for kind, pattern, validator in _patterns(PATTERNS, text):
         text = _sub_outside_tags(pattern, _replacer(kind, validator, tag, make), text)
     text = _mask_after_key_tags(text, follows, make)
-    for kind, pattern, needs_pair in LINE_PATTERNS:
+    for kind, pattern, needs_pair in _patterns(LINE_PATTERNS, text):
         text = pattern.sub(mask_value(kind, needs_pair), text)
     return text
 
 
 def _v020_layer(text, make):
     """The 0.2.0 rules: `text` with each value they mask replaced by make(kind, value)."""
-    for kind, pattern, validator in V020_PATTERNS:
+    for kind, pattern, validator in _patterns(V020_PATTERNS, text):
         text = _sub_outside_tags(pattern, _replacer(kind, validator, make, make), text)
+    return text
+
+
+def _extra_layer(text, make):
+    """The rules for forms no earlier release masked: `text` with each value they mask replaced by make(kind, value)."""
+    for kind, pattern in _patterns(EXTRA_PATTERNS, text):
+        text = _sub_outside_tags(pattern, _replacer(kind, None, make, make), text)
     return text
 
 
@@ -338,14 +381,42 @@ def _spans(text, layer):
     return spans
 
 
+MAX_PASSES = 3  # a chain of glued values frees one more value per pass; past this, the rest is masked whole
+
+
 def redact(text):
     """Return (redacted text, Counter of kinds redacted). Existing [REDACTED:...] tags are left alone.
 
-    The spans this version's rules mask and the spans the 0.2.0 rules mask, each found on the original text, are
-    merged where they overlap; each merged span becomes one tag, of the kind of its first span."""
+    One pass can show a value that a pass over its own result masks (a token glued to a masked card number), so passes
+    repeat until one masks nothing, at most MAX_PASSES times. If the last pass still masked something, values are glued
+    in a chain, and every piece of text left outside tags is masked whole as `unsettled`: the safe failure, in one
+    linear step, so a run stays linear and never shows what a later pass would mask."""
+    counts = Counter()
+    for _ in range(MAX_PASSES):
+        text, found = _redact_once(text)
+        if not found:
+            return text, counts
+        counts += found
+    parts = TAG.split(text)  # odd indexes are tags
+    for i in range(0, len(parts), 2):
+        core = parts[i].strip()
+        if core:
+            start = parts[i].index(core)
+            parts[i] = parts[i][:start] + _tag("unsettled", core) + parts[i][start + len(core):]
+            counts["unsettled"] += 1
+    return "".join(parts), counts
+
+
+def _redact_once(text):
+    """One pass: (redacted text, Counter of kinds redacted).
+
+    The spans this version's rules mask, the spans the 0.2.0 rules mask and the spans the extra rules mask, each found
+    on the original text, are merged where they overlap; each merged span becomes one tag, of the kind of its first
+    span."""
     merged = []
     # sorted() is stable, so at the same start a span of this version's rules comes first and gives the kind
-    for start, end, kind in sorted(_spans(text, _current_layer) + _spans(text, _v020_layer), key=lambda span: span[0]):
+    for start, end, kind in sorted(_spans(text, _current_layer) + _spans(text, _v020_layer)
+                                     + _spans(text, _extra_layer), key=lambda span: span[0]):
         if merged and start < merged[-1][1]:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]), merged[-1][2])
         else:
@@ -387,6 +458,7 @@ def self_test():
         ("a mod-97-invalid IBAN is kept", kinds("GB00 WEST 1234 5698 7654 32")["iban"] == 0),
         ("an email keeps its domain", "@example.org" in redact("bob@example.org")[0]),
         ("a quoted password is masked whole", "horse" not in redact('password: "correct horse"')[0]),
+        ("a quoted Bearer value is masked", "horse" not in redact('Authorization: Bearer "correct horse"')[0]),
         ("redaction is idempotent", redact(once) == (once, Counter())),
         ("plain text is left alone", redact("nothing secret here") == ("nothing secret here", Counter())),
         ("a BOM-less UTF-16 input is refused", refused("plain text".encode("utf-16-le"))),

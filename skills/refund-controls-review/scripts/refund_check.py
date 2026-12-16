@@ -22,8 +22,8 @@ Checks:
                           over the approval_threshold for that currency (currencies the threshold does not list are
                           not checked), so split refunds still need approval
   REF-REPLAY    MEDIUM    a refund with the same amount and currency as an earlier refund on the same payment, where
-                          either has no idempotency key (a key of only spaces counts as none): the owner
-                          confirms both were intended
+                          either has no idempotency key (a key of only spaces or invisible format characters counts
+                          as none): the owner confirms both were intended
   REF-INTEGER   HIGH      an amount or captured value that is not an integer (float, string, boolean, missing), or
                           an amount, captured value or approval_threshold limit of 10^18 minor units or more (out of
                           range: left out of every sum and comparison, and that currency's approval is not checked)
@@ -43,6 +43,7 @@ import argparse
 import io
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM")
@@ -140,8 +141,9 @@ def records(data, key):
 
 
 def has_key(key):
-    """A key that is empty after strip() is no key."""
-    return isinstance(key, str) and bool(key.strip())
+    """A key of only whitespace and invisible format characters (Unicode category Cf, such as a zero-width space) is
+    no key."""
+    return isinstance(key, str) and any(not (c.isspace() or unicodedata.category(c) == "Cf") for c in key)
 
 
 def replay_and_approval(add, history, item, ids, limit):

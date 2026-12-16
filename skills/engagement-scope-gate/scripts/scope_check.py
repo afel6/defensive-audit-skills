@@ -40,6 +40,9 @@ FORBIDDEN = frozenset({
 KINDS = {"domain": "domains", "ip": "ips", "repo": "repos", "cloud": "cloud_accounts", "environment": "environments"}
 REPO_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 CLOUD_PREFIXES = ("aws:", "gcp:", "azure:")
+# Each provider's account ID, exactly: an AWS account ID, a Google Cloud project ID, an Azure subscription ID.
+CLOUD_IDS = {"aws": re.compile(r"[0-9]{12}"), "gcp": re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]"),
+             "azure": re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")}
 MAX_RATE = 10
 KNOWN_KEYS = frozenset({"engagement_id", "authorisation", "window", "assets", "exclusions", "allowed_tests",
                         "rate_limit_per_second"})
@@ -125,11 +128,22 @@ def _exclusion(text):
                          f"NAT64 or 6to4): write the IPv4 address or range")
     if kind == "invalid" or not value:
         raise ScopeError(f"exclusion {text!r} is not one host, IP, range, repo, cloud account or environment "
-                         f"(write a cloud account as aws:<id>, {HOW_TO_WRITE})")
+                         f"({HOW_TO_WRITE_CLOUD}; {HOW_TO_WRITE})")
+    if (kind in ("domain", "ip") and urlsplit(text.strip() if "://" in text else "//" + text.strip()).path not in ("", "/")
+            and not (kind == "domain" and _repo_segments(text))):
+        # www.github.com/<owner>/<name> would exclude only the host www.github.com, never the repo it names
+        raise ScopeError(f"exclusion {text!r} has a path on a host that holds no repos: write the host or IP alone, or "
+                         f"a repo as host/owner/name on {', '.join(REPO_HOSTS)}")
     if kind == "domain" and "." not in value:
         raise ScopeError(f"exclusion {text!r} is a single label: write the full host name, or env:<name> for an "
                          f"environment")
     return kind, value, text
+
+
+def _shown(kind, value, written):
+    """An exclusion as the VALID line names it: host/owner on a repo host is a repo owner, which also excludes its host."""
+    segments = _repo_segments(written) if kind == "domain" else None
+    return f"repo-owner {'/'.join(segments)} (and the host {value})" if segments else f"{kind} {value}"
 
 
 def _unique_keys(pairs):
@@ -183,6 +197,9 @@ def _assets(raw):
     bad_repos = [entry for entry in assets["repos"] if normalise_repo(entry) is None]
     if bad_repos:
         raise ScopeError(f"not one repo: {', '.join(bad_repos)}; {HOW_TO_WRITE}")
+    bad_clouds = [entry for entry in assets["cloud_accounts"] if classify(entry)[0] != "cloud"]
+    if bad_clouds:
+        raise ScopeError(f"not one cloud account: {', '.join(bad_clouds)}; {HOW_TO_WRITE_CLOUD}")
     bad_envs = [entry for entry in assets["environments"] if not ENV_NAME.fullmatch(entry.lower())]
     if bad_envs:
         raise ScopeError(f"not an environment name: {', '.join(bad_envs)}; use letters, digits, '-', '_' and '.'")
@@ -265,6 +282,8 @@ REPO_PREFIXES = ("https://", "http://", "ssh://git@", "ssh://", "git@")
 REPO_SEGMENT = re.compile(r"[a-z0-9_.-]*[a-z0-9_-][a-z0-9_.-]*")  # ASCII, and never only dots
 GIT_SUFFIXES = re.compile(r"(\.git)+$")
 HOW_TO_WRITE = "write a repo as host/owner/name, for example github.com/<owner>/<name>"
+HOW_TO_WRITE_CLOUD = ("write a cloud account as aws:<12 digits>, gcp:<project ID> or azure:<subscription ID>, "
+                      "with nothing after it")
 ENV_NAME = re.compile(r"[a-z0-9._-]+")
 
 
@@ -306,7 +325,8 @@ def classify(target):
     if "\\" in text or any(ch.isspace() or ord(ch) < 32 for ch in text):
         return "invalid", text
     if lowered.startswith(CLOUD_PREFIXES):
-        return ("cloud", lowered) if lowered.partition(":")[2] else ("invalid", text)
+        provider, _, account = lowered.partition(":")
+        return ("cloud", lowered) if CLOUD_IDS[provider].fullmatch(account) else ("invalid", text)
     if lowered.startswith("env:"):
         return ("environment", lowered[4:]) if ENV_NAME.fullmatch(lowered[4:]) else ("invalid", text)
     if lowered.startswith(("git@", "ssh://git@")):
@@ -472,7 +492,8 @@ def main(argv=None):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Check a target and a test type against a written engagement scope.")
     parser.add_argument("scope", nargs="?", help="path to scope.json")
-    parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<id>, or env:<name>; "
+    parser.add_argument("--target", help="domain, URL, IP, repo (github.com/owner/name), aws:<12 digits>, "
+                                         "gcp:<project ID>, azure:<subscription ID>, or env:<name>; "
                                          "a repo, cloud account or env:<name> is for passive tests only")
     parser.add_argument("--test", help="test type, for example tls-check or safe-validation")
     parser.add_argument("--validate", action="store_true", help="only check that the scope file is complete")
@@ -501,7 +522,7 @@ def main(argv=None):
     if args.validate:
         print(f"VALID SCOPE: {scope['engagement_id']}, authorised by {scope['granted_by']} ({scope['document']}), "
               f"{scope['start'].isoformat()} to {scope['end'].isoformat()}, tests: {', '.join(sorted(scope['tests']))}, "
-              f"exclusions: {', '.join(f'{kind} {value}' for kind, value, _ in scope['exclusions']) or 'none'}")
+              f"exclusions: {', '.join(_shown(*exclusion) for exclusion in scope['exclusions']) or 'none'}")
         return 0
     if not args.target or not args.test:
         print("INVALID ARGUMENTS: give --target and --test, or --validate")

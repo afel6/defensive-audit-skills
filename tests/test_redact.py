@@ -13,7 +13,8 @@ from helpers import REDACT, load, run
 rd = load(REDACT)
 BASELINE = load(Path(__file__).resolve().parent / "redact_baseline.py")
 BASELINE_V020 = load(Path(__file__).resolve().parent / "redact_baseline_v020.py")
-ORACLES = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020}
+BASELINE_V021 = load(Path(__file__).resolve().parent / "redact_baseline_v021.py")
+ORACLES = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020, "v0.2.1": BASELINE_V021}
 
 # Token-shaped values are built here at run time, so no literal secret pattern is committed to the repo.
 FAKE = {
@@ -172,6 +173,7 @@ OVER_REDACTED = [
     ("next_page_token=abcdefgh1234", "abcdefgh1234"), ('{"nextPageToken": "abcdefgh1234"}', "abcdefgh1234"),
     ("token_count=1234567", "1234567"), ("token_limit=1000000", "1000000"),
     ("The file starts with PuTTY-User-Key-File-2: ssh-rsa as its header.\nFinding F-02 stays", "Finding F-02"),
+    ("authorization=required", "required"), ("git checkout -b 'feature=x'", "feature=x"),
 ]
 
 # Shapes where an earlier fix round masked less than 73d4d18 or v0.2.0 did: (name, texts, secrets, the oracles that
@@ -217,6 +219,11 @@ REGRESSIONS = [
 ]
 HOSTILE_BYTES = 200 * 1024
 HOSTILE_SECONDS = 2.0
+# Fixed-length tokens with no right boundary, glued one after another: each pass of the redactor frees the next one.
+# Built at run time; made up.
+GLUED_GOOGLE = "AI" + "za" + "Sy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+GLUED_NPM = "np" + "m_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+GLUED_UNITS = (GLUED_GOOGLE, GLUED_NPM, GLUED_NPM + "4111" + "1111" * 3)
 
 
 def hostile(head, unit, tail=""):
@@ -244,7 +251,9 @@ HOSTILE = [
     hostile("secret:", "\n"), hostile("bearer", "\n"), hostile("x:", " \n"),
     hostile("", "token=\npassword"), hostile("token=\n", "password="), hostile("", "x-session-id: a password:\n"),
     hostile("token=\npassword", " "), hostile("", 'token=\n"secret"'), hostile("Cookie: a bearer\n", "a"),
-]
+    hostile('curl -b "', "="), hostile("curl --cookie '", "a="), hostile("cookies={", ":"), hostile("cookies = {", "a:"),
+    hostile("", "curl -b 'a="), hostile("", "cookies={a:"), hostile("", "authorization="), hostile("", "api_key: bearer "),
+] + [hostile("", unit) for unit in GLUED_UNITS]
 
 # The differential corpus: every shape is built from a line prefix, a label, a separator, a value and a suffix. Each
 # secret is a made-up value built at run time and appears once, so its absence from the output means it was masked.
@@ -516,6 +525,9 @@ class Differential(unittest.TestCase):
     def test_nothing_the_v020_redactor_masked_is_kept_now(self):
         self.assert_masks_what(BASELINE_V020)
 
+    def test_nothing_the_v021_redactor_masked_is_kept_now(self):
+        self.assert_masks_what(BASELINE_V021)
+
     def test_nothing_either_earlier_redactor_masked_is_kept_now(self):
         shapes, offenders = 0, []
         for text, secrets in itertools.chain(differential_corpus(), mixed_corpus()):
@@ -539,6 +551,89 @@ class Differential(unittest.TestCase):
         for text in texts:
             spans = [[(m.span(), m.span("v")) for m in p.finditer(text)] for p in (old, new)]
             self.assertEqual(spans[0], spans[1], repr(text[:80]))
+
+
+# Forms no earlier release masked: (name, text, secret). The secret is built at run time.
+LIVE = "sk" + "_live_" + "Qw3" * 8
+UNMASKED_BEFORE = [
+    ("an Authorization value in double quotes", 'Authorization: Bearer "' + VALUE + '"', VALUE),
+    ("an Authorization value in single quotes", "authorization: bearer '" + VALUE + "'", VALUE),
+    ("a 12-character Bearer value after a key name", "api_key: Bearer " + VALUE[:12], VALUE[:12]),
+    ("a live key that runs on past a dot", "Bearer " + LIVE + "." + VALUE, VALUE),
+    ("a live key that runs on past a dash", "Bearer " + LIVE + "-" + VALUE, VALUE),
+    ("a JWT that runs on past its end", "Bearer " + FAKE["jwt"] + "~" + VALUE, VALUE),
+    ("a cookie given to curl with -b", 'curl -b "sid=' + VALUE + '" https://app.example.test/', VALUE),
+    ("a cookie given to curl with --cookie", "curl --cookie 'sid=" + VALUE + "' https://app.example.test/", VALUE),
+    ("a cookie in a code dictionary", "cookies = {'sid': '" + VALUE + "'}", VALUE),
+    ("a lower-case authorization pair", "GET /api?authorization=" + VALUE + "&page=2", VALUE),
+]
+KEPT_PROSE = ["Bearer tokens are short-lived.", "authorization=none", "git checkout -b feature-branch",
+              "cookies = {}", "Send the Bearer token in the header."]
+
+
+class UnmaskedBefore(unittest.TestCase):
+    def test_forms_no_earlier_release_masked_are_masked(self):
+        for name, text, secret in UNMASKED_BEFORE:
+            with self.subTest(name=name):
+                self.assertIn(secret, BASELINE_V021.redact(text)[0])  # the case pins a form 0.2.1 showed
+                out, counts = rd.redact(text)
+                self.assertNotIn(secret, out)
+                self.assertGreater(sum(counts.values()), 0)
+
+    def test_check_exits_1_on_each_form(self):
+        for name, text, _ in UNMASKED_BEFORE:
+            with self.subTest(name=name):
+                self.assertEqual(run(REDACT, "--check", stdin=text + "\n")[0], 1)
+
+    def test_known_forms_that_still_show_until_narrowed_on_purpose(self):
+        # Listed under "Known forms the redactor shows" in CHANGELOG.md; a fix turns the matching line around.
+        for text in ('"cookies": {"sid": "' + VALUE + '"}', "cookie = {'sid': '" + VALUE + "'}",
+                     'authorization="' + VALUE + '"'):
+            self.assertIn(VALUE, rd.redact(text)[0], text)
+        token = "github" + "_pat_" + "A1b2C3d4E5" * 3  # glued to the end of a card number: shown by 0.2.1
+        text = "paid " + Financial.CARD + token
+        self.assertIn(token, BASELINE_V021.redact(text)[0])
+        self.assertNotIn(token, rd.redact(text)[0])
+
+    def test_over_masking_stays_where_no_test_proves_the_form_holds_no_secret(self):
+        # Released redactors mask most of these: showing them would make this version looser than a release.
+        oracles = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020, "v0.2.1": BASELINE_V021}
+        released = [text for text, masked in OVER_REDACTED if any(masked not in o.redact(text)[0] for o in oracles.values())]
+        self.assertEqual(len(released), len(OVER_REDACTED) - 2)
+        # The other two have the shape of a secret that every earlier version showed: no pattern tells them apart.
+        # A rule keyed on the command would also show a cookie after a URL that ends in /checkout.
+        same_shape = {"authorization=required": ["authorization=" + SECRET],
+                      "git checkout -b 'feature=x'": ["git checkout -b 'session=" + SECRET + "'",
+                                                      "curl https://shop.example.com/checkout -b 'session=" + SECRET + "'"]}
+        self.assertEqual(sorted(same_shape), sorted(text for text, _ in OVER_REDACTED if text not in released))
+        for text, secrets in same_shape.items():
+            for leak in secrets:
+                with self.subTest(text=text, leak=leak[:40]):
+                    self.assertTrue(all(SECRET in o.redact(leak)[0] for o in oracles.values()))
+                    self.assertNotIn(SECRET, rd.redact(leak)[0])
+
+    def test_one_run_masks_everything_a_second_run_would(self):
+        again = [(text[:80], rd.redact(once)[1]) for text, _ in itertools.chain(differential_corpus(), mixed_corpus())
+                 for once in [redacted_now(text)] if rd.redact(once)[1]]
+        self.assertEqual(again[:5], [], f"{len(again)} shapes mask more on a second run")
+
+    def test_a_chain_of_glued_tokens_is_masked_in_one_run(self):
+        for unit in GLUED_UNITS:
+            for count in (2, 3, 5, 50):
+                with self.subTest(unit=unit[:6], count=count):
+                    once = rd.redact("paid " + unit * count + " today")[0]
+                    self.assertNotIn(unit[4:20], once)
+                    self.assertEqual(rd.redact(once)[1], {})
+
+    def test_a_card_glued_to_a_token_keeps_one_tag_each(self):
+        token = "github" + "_pat_" + "A1b2C3d4E5" * 3
+        text, counts = rd.redact("paid " + Financial.CARD + token)
+        self.assertRegex(text, r"\Apaid \[REDACTED:card-number:[0-9a-f]{8}\]\[REDACTED:github-token:[0-9a-f]{8}\]\Z")
+        self.assertEqual(counts, {"card-number": 1, "github-token": 1})
+
+    def test_prose_near_these_forms_is_kept(self):
+        for text in KEPT_PROSE:
+            self.assertEqual(rd.redact(text), (text, Counter()), text)
 
 
 class Regressions(unittest.TestCase):
