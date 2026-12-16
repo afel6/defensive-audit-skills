@@ -585,10 +585,32 @@ class UnmaskedBefore(unittest.TestCase):
         for text in ('"cookies": {"sid": "' + VALUE + '"}', "cookie = {'sid': '" + VALUE + "'}",
                      'authorization="' + VALUE + '"'):
             self.assertIn(VALUE, rd.redact(text)[0], text)
-        token = "github" + "_pat_" + "A1b2C3d4E5" * 3  # glued to the end of a card number: a second run masks it
-        once = rd.redact("paid " + Financial.CARD + token)[0]
-        self.assertIn(token, once)
-        self.assertNotIn(token, rd.redact(once)[0])
+        token = "github" + "_pat_" + "A1b2C3d4E5" * 3  # glued to the end of a card number: shown by 0.2.1
+        text = "paid " + Financial.CARD + token
+        self.assertIn(token, BASELINE_V021.redact(text)[0])
+        self.assertNotIn(token, rd.redact(text)[0])
+
+    def test_over_masking_stays_where_no_test_proves_the_form_holds_no_secret(self):
+        # Released redactors mask most of these: showing them would make this version looser than a release.
+        oracles = {"73d4d18": BASELINE, "v0.2.0": BASELINE_V020, "v0.2.1": BASELINE_V021}
+        released = [text for text, masked in OVER_REDACTED if any(masked not in o.redact(text)[0] for o in oracles.values())]
+        self.assertEqual(len(released), len(OVER_REDACTED) - 2)
+        # The other two have the shape of a secret that every earlier version showed: no pattern tells them apart.
+        # A rule keyed on the command would also show a cookie after a URL that ends in /checkout.
+        same_shape = {"authorization=required": ["authorization=" + SECRET],
+                      "git checkout -b 'feature=x'": ["git checkout -b 'session=" + SECRET + "'",
+                                                      "curl https://shop.example.com/checkout -b 'session=" + SECRET + "'"]}
+        self.assertEqual(sorted(same_shape), sorted(text for text, _ in OVER_REDACTED if text not in released))
+        for text, secrets in same_shape.items():
+            for leak in secrets:
+                with self.subTest(text=text, leak=leak[:40]):
+                    self.assertTrue(all(SECRET in o.redact(leak)[0] for o in oracles.values()))
+                    self.assertNotIn(SECRET, rd.redact(leak)[0])
+
+    def test_one_run_masks_everything_a_second_run_would(self):
+        again = [(text[:80], rd.redact(once)[1]) for text, _ in itertools.chain(differential_corpus(), mixed_corpus())
+                 for once in [redacted_now(text)] if rd.redact(once)[1]]
+        self.assertEqual(again[:5], [], f"{len(again)} shapes mask more on a second run")
 
     def test_prose_near_these_forms_is_kept(self):
         for text in KEPT_PROSE:
