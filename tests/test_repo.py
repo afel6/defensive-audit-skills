@@ -336,6 +336,9 @@ class Readme(unittest.TestCase):
             self.assertIn(needle, readme)
         self.assertIn("issue or test a refund", frontmatter(skill_text("refund-controls-review"))[0]["description"])
 
+    def test_local_team_notes_are_never_committed(self):
+        self.assertIn(".team/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+
     def test_the_refund_description_leads_with_issuing_or_testing_a_refund(self):
         # A request to issue a test refund must route here, so the trigger comes before the long list of controls.
         lead = frontmatter(skill_text("refund-controls-review"))[0]["description"][:160].lower()
