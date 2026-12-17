@@ -1,7 +1,7 @@
 {
   "name": "defensive-audit-skills",
   "displayName": "Defensive Audit Skills",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Light directory edition: defensive-only security audit skills — written scope first, passive by default, safe validation only when authorised — skills only, no hooks, scripts or runtime state.",
   "author": {
     "name": "Raouf"
