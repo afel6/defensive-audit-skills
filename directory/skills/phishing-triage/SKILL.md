@@ -34,13 +34,13 @@ license: Apache-2.0
    - `Authentication-Results`: SPF, DKIM and DMARC, pass or fail, and alignment with the From domain.
    - The message date against the received times.
 3. **Links.**
-   - Extract every link and defang it in all notes (`hxxps://example[.]com`).
+   - Extract every link and defang it in all notes: write hxxp or hxxps in place of the scheme and wrap each dot in square brackets.
    - Compare the shown text with the real target.
    - Look for lookalike domains (swapped characters, extra words, new TLDs) and for shorteners.
    - Check reputation only through the owner's own security tools.
-4. **Attachments.** Record the name, type, size and SHA-256 hash of a saved copy (`sha256sum` or `certutil -hashfile <file> SHA256`), without opening it. Red flags: macros, password-protected archives, HTML attachments, double extensions.
+4. **Attachments.** Record the name, type, size and SHA-256 hash of a saved copy (with the owner's standard hashing tool), without opening it. Red flags: macros, password-protected archives, HTML attachments, double extensions.
 5. **Spread.** From the owner's mail logs, find who else received it and who clicked, replied or entered credentials.
-6. **Verdict.** Phishing, spam, legitimate or unclear, with reasons. The ATT&CK technique is Phishing, T1566 (.001 attachment, .002 link); check the ID at https://attack.mitre.org/.
+6. **Verdict.** Phishing, spam, legitimate or unclear, with reasons. The ATT and CK technique is Phishing, T1566 (sub-technique 001 for an attachment, 002 for a link); check the ID on MITRE's official ATT and CK site.
 7. **Containment for the owner.**
    - Block the sender, domain and URLs at the mail gateway and web proxy.
    - Remove the message from mailboxes.

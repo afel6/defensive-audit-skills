@@ -1,6 +1,6 @@
 ---
 name: alert-and-auth-log-triage
-description: Triage security alerts and authentication logs the requester provides - build a timeline, spot brute force, password spraying, MFA fatigue, impossible travel and suspicious successful sign-ins, map behaviour to MITRE ATT&CK technique IDs, and give a verdict with next steps. Use for SOC alert triage, sign-in log reviews and questions about whether a login is suspicious.
+description: Triage security alerts and authentication logs the requester provides - build a timeline, spot brute force, password spraying, MFA fatigue, impossible travel and suspicious successful sign-ins, map behaviour to MITRE ATT and CK technique IDs, and give a verdict with next steps. Use for SOC alert triage, sign-in log reviews and questions about whether a login is suspicious.
 license: Apache-2.0
 ---
 
@@ -27,12 +27,12 @@ license: Apache-2.0
 
 1. **Intake.** Note the source, time range, time zone (convert everything to UTC) and the fields present.
 2. **Timeline.** Build one per entity: user, source IP, device and host.
-3. **Patterns.** Cite technique IDs only after checking them at https://attack.mitre.org/. Cite the ID; do not copy MITRE's descriptions.
+3. **Patterns.** Cite technique IDs only after checking them on MITRE's official ATT and CK site. Cite the ID; do not copy MITRE's descriptions.
    - Brute force (T1110): many failures against one account.
    - Password spraying (T1110.003): a few attempts each against many accounts, from one source or network.
    - MFA fatigue (T1621): repeated MFA prompts denied or ignored, then one approved.
    - Valid account misuse (T1078): success after failures, a new country or device, impossible travel, legacy protocols, rarely used admin portals, off-hours privileged use.
-   - Follow-on activity: new inbox rules, a new MFA method, app or token consent, mass downloads.
+   - Follow-on activity: new inbox rules, a new MFA method, app or token consent, mass file retrieval.
 4. **Verdict per alert.** True positive, benign true positive (real but expected), false positive, or needs more data, with the redacted log lines that support it.
 5. **Next steps.** True positives go to `incident-containment`. Recurring false positives go to `sigma-detection-authoring` as tuning work.
 

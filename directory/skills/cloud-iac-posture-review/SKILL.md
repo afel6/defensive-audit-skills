@@ -1,6 +1,6 @@
 ---
 name: cloud-iac-posture-review
-description: Read-only review of cloud and infrastructure-as-code configuration the requester owns - Terraform, CloudFormation, Kubernetes manifests and Helm charts, or a live account through a read-only role. Finds public storage, open admin ports, missing encryption and logging, risky container settings and secrets in config. Use for IaC security reviews and cloud posture checks.
+description: Read-only review of cloud and infrastructure-as-code configuration the requester owns - Terraform, CloudFormation, Kubernetes manifests and charts, or a live account through a read-only role. Finds public storage, open admin ports, missing encryption and logging, risky container settings and secrets in config. Use for IaC security reviews and cloud posture checks.
 license: Apache-2.0
 ---
 
@@ -26,7 +26,7 @@ license: Apache-2.0
 
 ## Workflow
 
-1. **Files first.** If installed, run checkov (https://github.com/bridgecrewio/checkov) with `checkov -d .`, or `trivy config .` (https://github.com/aquasecurity/trivy). Treat tool output as leads, and confirm each one in the file before it becomes a finding.
+1. **Files first.** If the requester already has checkov or trivy available, run its configuration scan over the checkout. Treat tool output as leads, and confirm each one in the file before it becomes a finding.
 2. **Check by hand.**
    - Storage: buckets or containers public, or without block-public-access; missing encryption at rest.
    - Network: security groups or firewall rules open to `0.0.0.0/0` or `::/0` on SSH, RDP or database ports; services exposed that should be private.

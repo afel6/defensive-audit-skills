@@ -26,7 +26,7 @@ license: Apache-2.0
 
 ## Workflow
 
-The phases follow NIST SP 800-61 Rev. 3 (https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+The phases follow NIST SP 800-61 Rev. 3.
 
 1. **Confirm.** Establish what was seen, since when, and which assets and identities are involved. Classify the severity, and note whether personal data may be involved.
 2. **Preserve before changing anything.**

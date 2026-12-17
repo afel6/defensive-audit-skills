@@ -1,6 +1,6 @@
 ---
 name: sigma-detection-authoring
-description: Write, validate and tune original Sigma detection rules for activity in the requester's own logs - YAML structure, log source, selections, condition, ATT&CK tags, false-positive notes, and tests on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into one.
+description: Write, validate and tune original Sigma detection rules for activity in the requester's own logs - YAML structure, log source, selections, condition, ATT and CK tags, false-positive notes, and tests on benign and synthetic samples. Use when asked to write a detection or a Sigma rule, or to turn an incident or alert pattern into one.
 license: Apache-2.0
 ---
 
@@ -27,13 +27,13 @@ license: Apache-2.0
 ## Workflow
 
 1. **Start from evidence.** Begin with a behaviour seen in triage or an incident, and the exact log source and fields that record it.
-2. **Write the rule** to the Sigma specification (https://github.com/SigmaHQ/sigma-specification):
+2. **Write the rule** to the Sigma specification:
    - `title`, `id` (a new UUID), `status: experimental`, `description`, `author`, `date`.
    - `logsource` (product, category, service).
    - `detection` with named selections, filters and a `condition`.
-   - `falsepositives`, `level`, and `tags` (`attack.<tactic>`, `attack.tNNNN`). Check technique IDs at https://attack.mitre.org/.
-3. **Write your own rules.** Rules in the SigmaHQ rule repository are under the Detection Rule License 1.1 (https://github.com/SigmaHQ/Detection-Rule-License). Do not paste them into this work. If the owner adapts one, keep its `author`, a link to the original rule and a note that it is under DRL 1.1 with the licence link, and keep the author in alerts built from its matches.
-4. **Validate.** When sigma-cli (https://github.com/SigmaHQ/sigma-cli, LGPL-2.1-or-later, user-installed) is available, run `sigma check <rule.yml>`. Without it, check the YAML and the field names by hand.
+   - `falsepositives`, `level`, and `tags` (attack-namespace tags for the tactic and the technique ID, written as the Sigma specification gives them). Check technique IDs on MITRE's official ATT and CK site.
+3. **Write your own rules.** Rules in the SigmaHQ rule repository are under the Detection Rule License 1.1. Do not paste them into this work. If the owner adapts one, keep its `author`, a link to the original rule and a note that it is under DRL 1.1 with the licence link, and keep the author in alerts built from its matches.
+4. **Validate.** When the requester already has SigmaHQ's sigma-cli (LGPL-2.1-or-later), use its check command on the rule file. Without it, check the YAML and the field names by hand.
 5. **Test.**
    - On the owner's benign logs: expect no matches, or only known ones.
    - On synthetic events that mimic the behaviour: expect a match.
@@ -58,10 +58,9 @@ detection:
 falsepositives:
   - Planned log maintenance by administrators
 level: high
-tags:
-  - attack.defense-evasion
-  - attack.t1070.001
 ```
+
+Add the tags the specification defines for the defense-evasion tactic and for technique T1070, sub-technique 001.
 
 ## Report
 

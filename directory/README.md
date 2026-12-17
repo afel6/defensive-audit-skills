@@ -1,6 +1,6 @@
 # Defensive Audit Skills — directory edition
 
-This is the light directory edition of [Defensive Audit Skills](https://github.com/afel6/defensive-audit-skills), prepared for the Anthropic Claude plugin directory. It contains skills only: defensive security reviews that put written scope and authorisation first, remain passive by default, and use safe validation only when authorised.
+This is the light directory edition of Defensive Audit Skills, prepared for Anthropic's plugin directory. It contains skills only: defensive security reviews that put written scope and authorisation first, remain passive by default, and use safe validation only when authorised.
 
 ## Included skills
 
@@ -26,4 +26,4 @@ This is the light directory edition of [Defensive Audit Skills](https://github.c
 
 This bundle includes only each skill's `SKILL.md` and the Markdown report template. Helper scripts, hooks, executable code, MCP configuration, commands, agents, tests, evals, marketplace files, assets and runtime state are not included. Where the full edition uses a helper, this edition directs the reviewer to perform the check manually with the owner's authorised tooling.
 
-The root plugin is unchanged by this bundle. For the complete repository and full edition, see [afel6/defensive-audit-skills](https://github.com/afel6/defensive-audit-skills).
+The root plugin is unchanged by this bundle. For the complete repository and full edition, see https://github.com/afel6/defensive-audit-skills
