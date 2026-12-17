@@ -57,6 +57,6 @@ license: Apache-2.0
 
 ## Report
 
-Write findings into the report template included with the `engagement-scope-gate` skill, highest severity first, with file:line or configuration evidence, tenant, metric, window and remediation. Where one fits, cite by ID (OWASP) or ID and name (CWE) only, with no other text copied: API4:2023 (https://api-security.owasp.org/editions/2023/en/0x11-t10), CWE-770: Allocation of Resources Without Limits or Throttling (https://cwe.mitre.org/data/definitions/770.html), or for a check-then-increment race, CWE-367: Time-of-check Time-of-use (TOCTOU) Race Condition (https://cwe.mitre.org/data/definitions/367.html). Then fix, re-test and close out as the gate skill says.
+Write findings into the report template included with the `engagement-scope-gate` skill, highest severity first, with file:line or configuration evidence, tenant, metric, window and remediation. Where one fits, cite by ID (OWASP) or ID and name (CWE) only, with no other text copied: API4:2023, CWE-770: Allocation of Resources Without Limits or Throttling, or for a check-then-increment race, CWE-367: Time-of-check Time-of-use (TOCTOU) Race Condition. Then fix, re-test and close out as the gate skill says.
 
 This light directory edition omits the optional helper used by the full repository. Use manual review or tooling the owner has independently authorised; see the full repository for further reading.

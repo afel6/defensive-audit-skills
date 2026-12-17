@@ -39,7 +39,7 @@ Severity basis: how bad the impact would be, how easy the issue is to reach (int
 | Affected asset | <host, repo path, account, resource> |
 | Found by | <test type, tier, tool or manual review, time UTC> |
 | Evidence | <redacted excerpt, file:line, header, config key; no secrets, no personal data> |
-| Reference | <for example an ASVS ID v5.0.0-x.y.z, an ATT&CK technique ID, a CVE ID; only IDs you checked> |
+| Reference | <for example an ASVS ID such as v5.0.0-1.2.3, an ATT and CK technique ID, a CVE ID; only IDs you checked> |
 | Remediation | <specific change, owner, suggested deadline> |
 | Status | <open / fixed / verified / risk accepted by <name>> |
 

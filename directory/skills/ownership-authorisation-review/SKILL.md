@@ -33,7 +33,7 @@ license: Apache-2.0
 ## Workflow
 
 1. **Passive checks.** Map the routes, handlers, resolvers, jobs and exports that take a resource ID, then read each path to the data store.
-   - Every fetch, update and delete by ID checks owner or tenant on the server, including list, search, bulk, export, file-download and nested routes.
+   - Every fetch, update and delete by ID checks owner or tenant on the server, including list, search, bulk, export, file-retrieval and nested routes.
    - Queries are scoped by tenant in the data-access layer, not filtered afterwards in memory or in the client.
    - Admin and role functions are guarded on the server, not only hidden in the UI.
    - Ownership never comes from the client: owner, tenant and role fields come from the server-side session, and a request body cannot set them.
@@ -49,4 +49,4 @@ license: Apache-2.0
 
 ## Report
 
-Write findings into the report template in the `engagement-scope-gate` skill, highest severity first, each with file:line or route evidence, the affected resource, the test accounts and status code from any validation, and remediation. Where one fits, cite the risk ID from the OWASP API Security Top 10 2023 (https://api-security.owasp.org/editions/2023/en/0x11-t10), such as API1:2023 (object access), API3:2023 (object properties) or API5:2023 (functions), and the CWE ID, such as CWE-639: Authorization Bypass Through User-Controlled Key (https://cwe.mitre.org/data/definitions/639.html), CWE-862: Missing Authorization (https://cwe.mitre.org/data/definitions/862.html) or CWE-863: Incorrect Authorization (https://cwe.mitre.org/data/definitions/863.html). Cite OWASP risks by ID and link only, CWE entries by ID, name and link, and copy no other text from either source. Then fix, re-test and close out as the gate skill says.
+Write findings into the report template in the `engagement-scope-gate` skill, highest severity first, each with file:line or route evidence, the affected resource, the test accounts and status code from any validation, and remediation. Where one fits, cite the risk ID from the OWASP API Security Top 10 2023, such as API1:2023 (object access), API3:2023 (object properties) or API5:2023 (functions), and the CWE ID, such as CWE-639: Authorization Bypass Through User-Controlled Key, CWE-862: Missing Authorization or CWE-863: Incorrect Authorization. Cite OWASP risks by ID and link only, CWE entries by ID, name and link, and copy no other text from either source. Then fix, re-test and close out as the gate skill says.

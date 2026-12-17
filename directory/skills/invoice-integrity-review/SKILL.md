@@ -34,7 +34,7 @@ license: Apache-2.0
 1. **Passive checks.** Read the invoicing code, templates and settings, and check that:
    - invoice numbers are unique, and any gap is flagged for the owner to confirm against the rules of their jurisdiction;
    - each line total is quantity times unit price, and the invoice total is the sum of the lines plus tax, computed on the server from stored line items;
-   - rounding is in minor units: line totals, subtotal, tax and total are stored as integer minor units, and any decimal arithmetic in between is rounded to minor units by one rule, never binary floating point (CWE-1339: Insufficient Precision or Accuracy of a Real Number, https://cwe.mitre.org/data/definitions/1339.html);
+   - rounding is in minor units: line totals, subtotal, tax and total are stored as integer minor units, and any decimal arithmetic in between is rounded to minor units by one rule, never binary floating point (CWE-1339: Insufficient Precision or Accuracy of a Real Number);
    - an issued invoice is immutable, and every correction is made by credit note;
    - every invoice read checks on the server that the caller owns the invoice; hand cross-customer access to `ownership-authorisation-review`;
    - every rendered field (page, PDF, email) is escaped for its output context;

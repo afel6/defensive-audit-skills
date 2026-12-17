@@ -25,7 +25,7 @@ license: Apache-2.0
 
 ## Workflow
 
-1. **Scan.** Run gitleaks (https://github.com/gitleaks/gitleaks, MIT, user-installed) over the working tree and the full git history, with its redact option on. Write its report outside the repo, and never paste unredacted output into chat.
+1. **Scan.** Run gitleaks (MIT, provided by the requester) over the working tree and the full git history, with its redact option on. Write its report outside the repo, and never paste unredacted output into chat.
 2. **Triage by context only.** For each hit, judge it from the file, commit, kind of secret, test-fixture or placeholder look, and whether the commit was ever public or forked. Never call a provider's API with it, never sign in with it, never "check if it works". Ask the owner to check it in the provider's console.
 3. **Respond, in this order.**
    1. The owner revokes or rotates the secret at the provider.

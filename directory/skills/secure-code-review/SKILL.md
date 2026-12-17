@@ -35,7 +35,7 @@ license: Apache-2.0
    - Errors and logs: no stack traces to users, no secrets or personal data in logs.
    - Dependencies: hand them to `dependency-vulnerability-triage`.
 4. **Confirm without attacking.** Confirm each finding by reading the whole path. When proof helps, write a failing unit or integration test in the owner's repo that shows the flaw on local test data. It becomes the regression test for the fix. Never aim a proof at a running system from this skill.
-5. **Reference.** Cite OWASP ASVS 5.0.0 requirement IDs in the form `v5.0.0-<chapter>.<section>.<requirement>`, after checking each one in the official ASVS repository (https://github.com/OWASP/ASVS). If you cannot confirm an ID there, leave it out. Do not copy ASVS requirement text into reports or code: it is CC BY-SA 4.0. Link to it and cite the ID.
+5. **Reference.** Cite OWASP ASVS 5.0.0 requirement IDs in the form `v5.0.0-<chapter>.<section>.<requirement>`, after checking each one in OWASP's official ASVS repository on GitHub. If you cannot confirm an ID there, leave it out. Do not copy ASVS requirement text into reports or code: it is CC BY-SA 4.0. Link to it and cite the ID.
 6. **Fix.** Draft the patch as a pull request for the owner, with the test from step 4, and re-run the review on the changed code.
 
 ## Report

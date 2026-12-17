@@ -33,9 +33,9 @@ license: Apache-2.0
    - `X-Content-Type-Options: nosniff` and a `Referrer-Policy`.
    - Session cookies marked `Secure`, `HttpOnly` and `SameSite`.
    - No version banners in `Server` or `X-Powered-By`.
-3. **TLS (`tls-check`).** One handshake: `openssl s_client -connect '<host>:443' -servername '<host>' </dev/null`. Check the chain, the hostname match, expiry (flag under 30 days), key size, and that TLS 1.0 and 1.1 handshakes fail (`-tls1_1` on the same command). Keep it to a few single handshakes. Full TLS scanners send vulnerability probes and many connections, so they are not passive and are not part of this skill.
+3. **TLS (`tls-check`).** One handshake with OpenSSL's s_client to the host on port 443, with the server name (SNI) set to the same host and no input sent. Check the chain, the hostname match, expiry (flag under 30 days), key size, and that TLS 1.0 and 1.1 handshakes fail (repeat the single handshake forcing TLS 1.1). Keep it to a few single handshakes. Full TLS scanners send vulnerability probes and many connections, so they are not passive and are not part of this skill.
 4. **DNS (`dns-check`).**
-   - SPF: one `v=spf1` TXT record, ending in `-all` or `~all`, within the 10-lookup limit.
+   - SPF: one `v=spf1` TXT record, ending in the all mechanism with a hard-fail or soft-fail qualifier, within the 10-lookup limit.
    - DMARC: a `_dmarc.<domain>` TXT record. `p=quarantine` or `p=reject` enforces; `p=none` only monitors.
    - CAA records naming the certificate authorities in use, DNSSEC status (`dig +dnssec`), and MX records.
    - Dangling CNAMEs: a CNAME pointing at a cloud resource that no longer exists is a subdomain-takeover risk. Report it. Never register, claim or create the missing resource to prove the point.
